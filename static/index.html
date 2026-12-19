@@ -1,0 +1,2390 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VAXGUARD // Cold-Chain Security Telemetry Console</title>
+  <script src="/static/vendor/tailwind.js"></script>
+  <script src="/static/vendor/chart.umd.min.js"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "/static/vendor/three.core.js": "/static/vendor/three.core.min.js"
+      }
+    }
+  </script>
+  <script>
+    if (window.tailwind) {
+      tailwind.config = {
+        darkMode: 'class',
+        theme: {
+          extend: {
+            colors: {
+              canvas: '#0B0D10',
+              panel: '#111419',
+              elevated: '#171C24',
+              hairline: '#1F242D',
+              ink: '#ECEEF2',
+              muted: '#7C8594',
+              nominal: '#10B981',
+              warn: '#F59E0B',
+              crit: '#EF4444',
+              arctic: '#38BDF8',
+            },
+            fontFamily: {
+              sans: ['ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', 'sans-serif'],
+              mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'Liberation Mono', 'monospace'],
+            }
+          }
+        }
+      };
+    }
+  </script>
+  <style>
+    :root {
+      --bg-canvas: #0B0D10;
+      --bg-surface: #111419;
+      --bg-elevated: #171C24;
+      --border-hair: #1F242D;
+      --text-primary: #ECEEF2;
+      --text-muted: #7C8594;
+      --state-ok: #10B981;
+      --state-warn: #F59E0B;
+      --state-crit: #EF4444;
+      --state-cold: #38BDF8;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background-color: var(--bg-canvas);
+      background-image: radial-gradient(circle, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+      background-size: 24px 24px;
+      color: var(--text-primary);
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+
+    .micro-label {
+      font-size: 10px;
+      line-height: 1.2;
+      text-transform: uppercase;
+      letter-spacing: 0.14em;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    /* Linear / NASA Open MCT stepped flat surface with cursor-reactive hairline spotlight */
+    .hud-panel {
+      position: relative;
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-hair);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .hud-panel::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.22s ease;
+      background: radial-gradient(
+        220px circle at var(--mx, 50%) var(--my, 50%),
+        rgba(255, 255, 255, 0.045),
+        transparent 70%
+      );
+      z-index: 1;
+    }
+    .hud-panel:hover::before {
+      opacity: 1;
+    }
+    .hud-panel > * {
+      position: relative;
+      z-index: 2;
+    }
+
+    /* Allow tooltips inside specific panels to overflow cleanly */
+    .hud-panel-overflow {
+      overflow: visible;
+    }
+    .hud-panel-overflow::before {
+      border-radius: 4px;
+    }
+
+    /* Command bar toggle */
+    .hw-toggle {
+      width: 34px;
+      height: 18px;
+      border-radius: 4px;
+      background: #171C24;
+      border: 1px solid #2A313D;
+      position: relative;
+      cursor: pointer;
+      transition: border-color 0.18s ease, background-color 0.18s ease;
+      flex-shrink: 0;
+    }
+    .hw-toggle-thumb {
+      width: 12px;
+      height: 12px;
+      border-radius: 2px;
+      background: #7C8594;
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease;
+    }
+    .hw-toggle.is-on {
+      border-color: #10B981;
+      background: rgba(16, 185, 129, 0.16);
+    }
+    .hw-toggle.is-on .hw-toggle-thumb {
+      transform: translateX(16px);
+      background: #10B981;
+    }
+
+    /* Live indicator pulse */
+    @keyframes signalPulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.3; }
+    }
+    .signal-pulse {
+      animation: signalPulse 1.6s ease-in-out infinite;
+    }
+
+    /* Tampered 8px corner reticles */
+    .reticle-box {
+      position: relative;
+    }
+    .reticle-corner {
+      position: absolute;
+      width: 8px;
+      height: 8px;
+      border-color: #EF4444;
+      pointer-events: none;
+    }
+    .reticle-tl { top: -1px; left: -1px; border-top: 2px solid #EF4444; border-left: 2px solid #EF4444; }
+    .reticle-tr { top: -1px; right: -1px; border-top: 2px solid #EF4444; border-right: 2px solid #EF4444; }
+    .reticle-bl { bottom: -1px; left: -1px; border-bottom: 2px solid #EF4444; border-left: 2px solid #EF4444; }
+    .reticle-br { bottom: -1px; right: -1px; border-bottom: 2px solid #EF4444; border-right: 2px solid #EF4444; }
+
+    /* Chain node verification scan sweep */
+    @keyframes scanBeam {
+      0% { transform: translateX(-100%); opacity: 0; }
+      35% { opacity: 1; }
+      100% { transform: translateX(220%); opacity: 0; }
+    }
+    .chain-node {
+      position: relative;
+      overflow: hidden;
+      transition: border-color 0.16s ease, background-color 0.16s ease;
+    }
+    .chain-node.is-scanning {
+      border-color: #ECEEF2 !important;
+      background-color: #1B222D !important;
+    }
+    .chain-node.is-scanning::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      width: 55%;
+      background: linear-gradient(90deg, transparent, rgba(236, 238, 242, 0.28), transparent);
+      animation: scanBeam 0.34s ease-out forwards;
+      pointer-events: none;
+    }
+
+    @keyframes critBorderBlink {
+      0%, 100% { border-color: #EF4444; }
+      50% { border-color: rgba(239, 68, 68, 0.35); }
+    }
+    .crit-blink {
+      animation: critBorderBlink 1.3s ease-in-out infinite;
+    }
+
+    /* Row highlight flash */
+    @keyframes rowFlash {
+      0% { background-color: rgba(236, 238, 242, 0.14); }
+      100% { background-color: rgba(236, 238, 242, 0.03); }
+    }
+    .row-flash {
+      animation: rowFlash 1.4s ease-out;
+    }
+
+    /* Thin dark scrollbar */
+    .thin-scroll::-webkit-scrollbar {
+      height: 6px;
+      width: 6px;
+    }
+    .thin-scroll::-webkit-scrollbar-track {
+      background: #0B0D10;
+    }
+    .thin-scroll::-webkit-scrollbar-thumb {
+      background: #28303D;
+      border-radius: 3px;
+    }
+    .thin-scroll::-webkit-scrollbar-thumb:hover {
+      background: #3B4658;
+    }
+
+    /* Info tooltip */
+    .tip-anchor { position: relative; }
+    .tip-anchor .tip-pop {
+      opacity: 0;
+      visibility: hidden;
+      transform: translateY(4px);
+      transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
+      pointer-events: none;
+    }
+    .tip-anchor:hover .tip-pop,
+    .tip-anchor:focus-within .tip-pop {
+      opacity: 1;
+      visibility: visible;
+      transform: translateY(0);
+    }
+
+    /* Toast */
+    @keyframes toastSlide {
+      from { opacity: 0; transform: translateY(-8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .toast-in { animation: toastSlide 0.18s ease-out; }
+
+    /* Button styles */
+    .btn-ghost {
+      background: #111419;
+      border: 1px solid #262C36;
+      color: #D5D9E0;
+      border-radius: 4px;
+      transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    }
+    .btn-ghost:hover {
+      background: #171C24;
+      border-color: #394252;
+      color: #FFFFFF;
+    }
+    .btn-ghost:active { transform: translateY(1px); }
+
+    .btn-primary-mono {
+      background: #F4F4F5;
+      color: #0B0D10;
+      border: 1px solid #F4F4F5;
+      border-radius: 4px;
+      transition: background-color 0.14s ease, transform 0.1s ease;
+    }
+    .btn-primary-mono:hover { background: #FFFFFF; }
+    .btn-primary-mono:active { transform: translateY(1px); }
+
+    /* 3D viewport subtle scanlines overlay */
+    .twin-scanlines {
+      background-image: repeating-linear-gradient(
+        0deg,
+        transparent,
+        transparent 3px,
+        rgba(255, 255, 255, 0.014) 3px,
+        rgba(255, 255, 255, 0.014) 4px
+      );
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body class="font-sans text-[#ECEEF2] selection:bg-[#ECEEF2]/20 selection:text-white">
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
+
+  <!-- 1. COMPACT STICKY COMMAND BAR (52px) -->
+  <header class="sticky top-0 z-40 min-h-[52px] bg-[#0B0D10]/95 backdrop-blur-sm border-b border-[#1F242D]">
+    <div class="max-w-[1920px] mx-auto px-3 sm:px-4 py-2 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2.5">
+
+      <!-- Left: Brand + Live Dot + Head Hash Chip -->
+      <div class="flex items-center gap-3 shrink-0">
+        <div class="flex items-center gap-2">
+          <span id="cmd-live-dot" class="w-2 h-2 rounded-full bg-[#10B981] signal-pulse shrink-0"></span>
+          <span class="font-mono text-xs font-bold tracking-[0.12em] text-[#ECEEF2] whitespace-nowrap">
+            VAXGUARD <span class="text-[#7C8594] font-normal">//</span> COLD-CHAIN LEDGER
+          </span>
+        </div>
+        <button id="head-hash-chip" type="button" title="Copy current SHA-256 head hash"
+          class="inline-flex items-center gap-1.5 px-2 py-1 rounded bg-[#111419] hover:bg-[#171C24] border border-[#1F242D] hover:border-[#394252] font-mono text-[11px] tabular-nums text-[#ECEEF2] transition cursor-pointer">
+          <span class="text-[9px] uppercase tracking-[0.14em] text-[#7C8594]">HEAD</span>
+          <span id="head-hash-text">0000000000</span>
+          <svg id="head-copy-icon" class="w-3 h-3 text-[#7C8594]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="9" y="9" width="13" height="13" rx="2"></rect>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+          </svg>
+          <span id="head-copied-label" class="hidden text-[9px] font-bold tracking-[0.1em] text-[#10B981]">COPIED</span>
+        </button>
+      </div>
+
+      <!-- Center: Sharp Rectangular Integrity Status Strip -->
+      <div id="integrity-strip" class="reticle-box flex flex-col justify-center gap-0.5 px-3 py-1 rounded bg-[#111419] border border-[#1F242D] min-w-0 max-w-full flex-1">
+        <span id="rc-tl" class="hidden reticle-corner reticle-tl"></span>
+        <span id="rc-tr" class="hidden reticle-corner reticle-tr"></span>
+        <span id="rc-bl" class="hidden reticle-corner reticle-bl"></span>
+        <span id="rc-br" class="hidden reticle-corner reticle-br"></span>
+
+        <div class="flex items-center gap-2 min-w-0">
+          <span id="integrity-dot" class="w-2 h-2 rounded-full bg-[#F59E0B] shrink-0"></span>
+          <span id="integrity-label" class="font-mono text-[10px] font-bold tracking-[0.1em] text-[#F59E0B] truncate">
+            NOT VERIFIED
+          </span>
+        </div>
+        <span id="integrity-caption" class="font-mono text-[10px] text-[#7C8594] truncate leading-tight">
+          Awaiting audit scan — click Verify Integrity
+        </span>
+      </div>
+
+      <!-- Right: Auto-Verify + Primary Verify CTA + Export + Reset -->
+      <div class="flex items-center gap-2 shrink-0">
+        <label class="inline-flex items-center gap-2 px-2 py-1 rounded bg-[#111419] border border-[#1F242D] cursor-pointer select-none">
+          <span class="micro-label whitespace-nowrap">Auto-Verify 10s</span>
+          <button id="auto-verify-toggle" type="button" role="switch" aria-checked="false" class="hw-toggle">
+            <span class="hw-toggle-thumb"></span>
+          </button>
+        </label>
+
+        <button id="btn-verify" type="button"
+          class="btn-primary-mono inline-flex items-center gap-1.5 px-3 py-1.5 font-mono text-[11px] font-bold tracking-[0.06em] uppercase whitespace-nowrap cursor-pointer">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+          <span>Verify Integrity</span>
+        </button>
+
+        <button id="btn-export" type="button"
+          class="btn-ghost inline-flex items-center gap-1.5 px-2.5 py-1.5 font-mono text-[11px] font-medium whitespace-nowrap cursor-pointer">
+          <span>Export Audit JSON</span>
+        </button>
+
+        <button id="btn-reset" type="button"
+          class="btn-ghost inline-flex items-center gap-1.5 px-2.5 py-1.5 font-mono text-[11px] font-medium whitespace-nowrap cursor-pointer">
+          <span>Reset Demo</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-[1920px] mx-auto px-3 sm:px-4 py-3 space-y-3">
+
+    <!-- 2. UNIFIED 6-COLUMN INSTRUMENT STRIP -->
+    <section class="hud-panel hud-panel-overflow" aria-label="Telemetry instrument strip">
+      <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 divide-y md:divide-y-0 md:divide-x divide-[#1F242D]">
+
+        <!-- Col 1: Latest Temp -->
+        <div class="px-3.5 py-2.5 flex flex-col justify-between min-h-[68px]">
+          <div class="flex items-center justify-between gap-2">
+            <span class="micro-label">Latest Temp</span>
+            <span id="kpi-temp-badge" class="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded border border-[#262C36] text-[#7C8594]">--</span>
+          </div>
+          <div class="flex items-baseline gap-1 mt-1">
+            <span id="kpi-latest-temp" class="font-mono text-2xl font-bold tabular-nums leading-none text-[#ECEEF2]">--</span>
+            <span class="font-mono text-xs text-[#7C8594]">°C</span>
+          </div>
+        </div>
+
+        <!-- Col 2: Inline Thermal Envelope Gauge (-5°C to 20°C) -->
+        <div class="px-3.5 py-2.5 flex flex-col justify-between min-h-[68px]">
+          <div class="flex items-center justify-between gap-2">
+            <span class="micro-label">Thermal Envelope</span>
+            <span class="font-mono text-[9px] text-[#10B981] tabular-nums">SAFE 2–8°C</span>
+          </div>
+          <div class="mt-2">
+            <div class="relative h-2.5 w-full bg-[#171C24] border border-[#1F242D] rounded-[2px]">
+              <!-- Highlighted 2°C–8°C bracket: (2 - -5)/25 = 28%, width (8-2)/25 = 24% -->
+              <div class="absolute top-0 bottom-0 bg-[#10B981]/25 border-x border-[#10B981]" style="left: 28%; width: 24%;"></div>
+              <!-- Sliding needle -->
+              <div id="env-needle" class="absolute -top-[3px] -bottom-[3px] w-[2px] bg-[#ECEEF2] transition-all duration-300 ease-out" style="left: 40%;"></div>
+            </div>
+            <div class="flex justify-between font-mono text-[9px] text-[#7C8594] tabular-nums mt-1">
+              <span>-5°</span>
+              <span class="ml-[12%]">2°</span>
+              <span class="mr-[22%]">8°</span>
+              <span>20°</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Col 3: Active Batch & Device -->
+        <div class="px-3.5 py-2.5 flex flex-col justify-between min-h-[68px]">
+          <div class="flex items-center justify-between gap-2">
+            <span class="micro-label">Batch / Node</span>
+            <span class="inline-flex items-center gap-1 font-mono text-[9px] tracking-[0.08em]">
+              <span id="live-stream-bulb" class="w-1.5 h-1.5 rounded-full bg-[#7C8594]"></span>
+              <span id="live-stream-label" class="text-[#7C8594]">IDLE</span>
+            </span>
+          </div>
+          <div class="mt-1">
+            <div id="kpi-batch" class="font-mono text-xs font-bold text-[#ECEEF2] truncate">--</div>
+            <div id="kpi-device" class="font-mono text-[11px] text-[#7C8594] truncate">--</div>
+          </div>
+        </div>
+
+        <!-- Col 4: Logged Blocks & Breach Count -->
+        <div class="px-3.5 py-2.5 flex flex-col justify-between min-h-[68px]">
+          <span class="micro-label">Blocks / Breaches</span>
+          <div class="flex items-baseline gap-2.5 mt-1">
+            <div class="flex items-baseline gap-1">
+              <span id="kpi-total-blocks" class="font-mono text-2xl font-bold tabular-nums leading-none text-[#ECEEF2]">0</span>
+              <span class="font-mono text-[10px] text-[#7C8594]">BLK</span>
+            </div>
+            <span class="text-[#262C36] font-mono">/</span>
+            <div class="flex items-baseline gap-1">
+              <span id="kpi-breaches" class="font-mono text-xl font-bold tabular-nums leading-none text-[#10B981]">0</span>
+              <span id="kpi-breach-tag" class="font-mono text-[10px] text-[#7C8594]">BRCH</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Col 5: Time in Range % -->
+        <div class="px-3.5 py-2.5 flex flex-col justify-between min-h-[68px]">
+          <span class="micro-label">Time in Range</span>
+          <div>
+            <div class="flex items-baseline gap-0.5">
+              <span id="kpi-tir" class="font-mono text-2xl font-bold tabular-nums leading-none text-[#10B981]">100.0</span>
+              <span class="font-mono text-xs text-[#7C8594]">%</span>
+            </div>
+            <div class="w-full h-[2px] bg-[#1F242D] mt-1.5 overflow-hidden">
+              <div id="kpi-tir-bar" class="h-full bg-[#10B981] transition-all duration-300" style="width: 100%;"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Col 6: Mean Kinetic Temperature (MKT °C) -->
+        <div class="px-3.5 py-2.5 flex flex-col justify-between min-h-[68px]">
+          <div class="flex items-center justify-between gap-2">
+            <span class="micro-label">MKT (Arrhenius)</span>
+            <div class="tip-anchor">
+              <button type="button" aria-label="Mean Kinetic Temperature formula info"
+                class="font-mono text-[9px] font-bold px-1 py-0 rounded border border-[#2A313D] text-[#7C8594] hover:text-[#ECEEF2] hover:border-[#7C8594] transition cursor-help">?</button>
+              <div class="tip-pop absolute right-0 top-full mt-1.5 w-60 p-2.5 rounded bg-[#171C24] border border-[#2A313D] font-mono text-[10px] leading-relaxed text-[#ECEEF2] z-50">
+                Arrhenius Mean Kinetic Temp weights heat spikes exponentially (ΔH = 83.144 kJ/mol, R = 0.0083144 kJ/mol·K) to measure cumulative vaccine thermal stress.
+              </div>
+            </div>
+          </div>
+          <div class="flex items-baseline gap-1 mt-1">
+            <span id="kpi-mkt" class="font-mono text-2xl font-bold tabular-nums leading-none text-[#ECEEF2]">--</span>
+            <span class="font-mono text-xs text-[#7C8594]">°C</span>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- 3. INTERACTIVE HASH-CHAIN PIPELINE STRIP (FULL WIDTH) -->
+    <section class="hud-panel px-3.5 py-2.5" aria-label="Hash-chain pipeline">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div class="flex items-center gap-2.5">
+          <span class="micro-label text-[#ECEEF2]">Hash-Chain Pipeline</span>
+          <span class="font-mono text-[10px] text-[#7C8594]">LATEST 15 BLOCKS · CLICK NODE TO INSPECT &amp; TARGET</span>
+        </div>
+        <div class="flex items-center gap-3 font-mono text-[10px] text-[#7C8594]">
+          <span id="scan-status-tag" class="hidden text-[#ECEEF2] tracking-[0.1em]">SCANNING…</span>
+          <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-[1px] bg-[#394252]"></span>UNVERIFIED</span>
+          <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-[1px] bg-[#10B981]"></span>VERIFIED</span>
+          <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-[1px] bg-[#EF4444]"></span>TAMPERED</span>
+        </div>
+      </div>
+      <div id="chain-visualizer" class="thin-scroll flex items-center gap-0 overflow-x-auto pb-1.5 min-h-[68px]">
+        <!-- Populated safely via DOM APIs -->
+      </div>
+    </section>
+
+    <!-- 4. MAIN 12-COLUMN WORKSPACE -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+
+      <!-- LEFT 7 COLS: Telemetry Chart + Excursions Strip -->
+      <div class="lg:col-span-7 flex flex-col gap-3 min-w-0">
+        <!-- Chart Panel -->
+        <div class="hud-panel p-3.5 flex-1 flex flex-col min-h-[340px]">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+            <div class="flex items-center gap-2.5">
+              <span class="micro-label text-[#ECEEF2]">Thermal Telemetry Series</span>
+              <span class="font-mono text-[10px] text-[#7C8594]">WHO SAFE BAND 2.0–8.0°C</span>
+            </div>
+            <div class="flex items-center gap-3 font-mono text-[10px] text-[#7C8594]">
+              <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#10B981]"></span>SAFE</span>
+              <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#EF4444]"></span>BREACH</span>
+              <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full border-2 border-[#EF4444] bg-[#0B0D10]"></span>TAMPER</span>
+            </div>
+          </div>
+          <div class="relative flex-1 min-h-[270px] w-full">
+            <canvas id="telemetry-chart"></canvas>
+          </div>
+        </div>
+
+        <!-- Compact Excursion Events Strip -->
+        <div class="hud-panel px-3.5 py-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+            <span class="micro-label text-[#ECEEF2]">Excursion Events</span>
+            <span id="excursion-count-badge" class="font-mono text-[10px] text-[#10B981] tabular-nums">0 INTERVALS</span>
+          </div>
+          <div id="excursions-container" class="flex flex-wrap items-center gap-2 min-h-[28px]">
+            <!-- Populated safely via DOM APIs -->
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT 5 COLS: 3D Digital Twin + Simulator + Threat Lab -->
+      <div class="lg:col-span-5 flex flex-col gap-3 min-w-0">
+
+        <!-- 3D Thermal Digital Twin Viewport (280px height) -->
+        <div class="hud-panel relative h-[280px] bg-[#0B0D10]" id="twin-panel">
+          <div id="twin-viewport" class="w-full h-full cursor-grab active:cursor-grabbing relative"></div>
+          <div class="twin-scanlines absolute inset-0"></div>
+
+          <!-- Top-Left HUD Overlay -->
+          <div class="absolute top-2.5 left-3 pointer-events-none z-10 flex flex-col gap-0.5">
+            <span class="font-mono text-[9px] font-semibold uppercase tracking-[0.14em] text-[#ECEEF2]">
+              Drag to Orbit <span class="text-[#7C8594]">•</span> Live Digital Twin
+            </span>
+            <span id="twin-sub-label" class="font-mono text-[9px] uppercase tracking-[0.12em] text-[#7C8594]">
+              CRYO-UNIT VXG-01 // 3×2 VIAL ARRAY
+            </span>
+          </div>
+
+          <!-- Top-Right Live Temp Readout -->
+          <div class="absolute top-2.5 right-3 pointer-events-none z-10 text-right">
+            <div class="font-mono text-sm font-bold tabular-nums text-[#ECEEF2]" id="twin-temp-readout">--°C</div>
+            <div class="font-mono text-[9px] font-bold tracking-[0.14em] uppercase" id="twin-state-readout">NOMINAL</div>
+          </div>
+
+          <!-- Bottom-Left Legend / WebGL fallback info -->
+          <div class="absolute bottom-2 left-3 pointer-events-none z-10 font-mono text-[9px] text-[#7C8594] tracking-[0.1em]">
+            SCROLL TO ZOOM · PROCEDURAL WEBGL
+          </div>
+
+          <!-- Tamper Alert HUD Reticle Overlay -->
+          <div id="twin-tamper-overlay" class="hidden absolute inset-2 pointer-events-none z-20 flex items-center justify-center">
+            <span class="reticle-corner reticle-tl"></span>
+            <span class="reticle-corner reticle-tr"></span>
+            <span class="reticle-corner reticle-bl"></span>
+            <span class="reticle-corner reticle-br"></span>
+            <div class="px-3 py-1 bg-[#0B0D10]/85 border border-[#EF4444] crit-blink font-mono text-[11px] font-bold tracking-[0.16em] text-[#EF4444] uppercase">
+              Integrity Compromised
+            </div>
+          </div>
+        </div>
+
+        <!-- Telemetry Simulator Panel -->
+        <div class="hud-panel p-3 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="micro-label text-[#ECEEF2]">Telemetry Simulator</span>
+            <span class="font-mono text-[9px] text-[#7C8594] tracking-[0.1em]">SIGNED /API/LOG PATH</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btn-log-normal" type="button"
+              class="btn-ghost px-2.5 py-1.5 font-mono text-[11px] font-medium text-left flex items-center justify-between cursor-pointer">
+              <span>Normal</span>
+              <span class="w-1.5 h-1.5 rounded-full bg-[#10B981]"></span>
+            </button>
+            <button id="btn-log-heat" type="button"
+              class="btn-ghost px-2.5 py-1.5 font-mono text-[11px] font-medium text-left flex items-center justify-between cursor-pointer">
+              <span>Heat Breach 11.5°C</span>
+              <span class="w-1.5 h-1.5 rounded-full bg-[#EF4444]"></span>
+            </button>
+            <button id="btn-log-cold" type="button"
+              class="btn-ghost px-2.5 py-1.5 font-mono text-[11px] font-medium text-left flex items-center justify-between cursor-pointer">
+              <span>Cold Breach 0.5°C</span>
+              <span class="w-1.5 h-1.5 rounded-full bg-[#38BDF8]"></span>
+            </button>
+            <div class="px-2.5 py-1 rounded bg-[#171C24] border border-[#1F242D] flex items-center justify-between gap-2">
+              <span class="font-mono text-[11px] text-[#ECEEF2] whitespace-nowrap">Auto-Stream</span>
+              <button id="auto-stream-toggle" type="button" role="switch" aria-checked="false" class="hw-toggle">
+                <span class="hw-toggle-thumb"></span>
+              </button>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1.5 pt-1 border-t border-[#1F242D]">
+            <select id="scenario-select" aria-label="Select scenario"
+              class="flex-1 min-w-0 px-2.5 py-1.5 rounded bg-[#171C24] border border-[#262C36] font-mono text-[11px] text-[#ECEEF2] focus:outline-none focus:border-[#7C8594]">
+              <option value="door_open">Scenario: Door Open (~9.2°C spike)</option>
+              <option value="compressor_failure">Scenario: Compressor Failure (+1.2°C × 8)</option>
+              <option value="power_cut">Scenario: Power Cut (rise to ~12°C)</option>
+            </select>
+            <button id="btn-run-scenario" type="button"
+              class="btn-ghost px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] whitespace-nowrap cursor-pointer">
+              Run
+            </button>
+          </div>
+        </div>
+
+        <!-- Red-Team Threat Lab (Hidden if /api/demo/status returns 404) -->
+        <div id="threat-lab-card" class="hud-panel border-l-2 border-l-[#EF4444] p-3 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="micro-label text-[#ECEEF2]">Red-Team Threat Lab</span>
+              <span class="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded-[2px] border border-[#EF4444]/50 bg-[#EF4444]/10 text-[#EF4444] tracking-[0.1em]">DEMO ONLY</span>
+            </div>
+            <span class="font-mono text-[9px] text-[#7C8594] tracking-[0.08em]">DIRECT SQLITE</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-1.5">
+            <label class="flex items-center gap-2 px-2.5 py-1 rounded bg-[#171C24] border border-[#262C36]">
+              <span class="micro-label whitespace-nowrap">BLK #</span>
+              <input id="tamper-block-index" type="number" min="0" step="1" value="2"
+                class="w-full bg-transparent font-mono text-xs font-bold tabular-nums text-[#ECEEF2] focus:outline-none text-right" />
+            </label>
+            <label class="flex items-center gap-2 px-2.5 py-1 rounded bg-[#171C24] border border-[#262C36]">
+              <span class="micro-label whitespace-nowrap">TEMP</span>
+              <input id="tamper-new-temp" type="number" step="0.1" min="-40" max="60" placeholder="auto"
+                class="w-full bg-transparent font-mono text-xs tabular-nums text-[#ECEEF2] placeholder:text-[#7C8594]/60 focus:outline-none text-right" />
+            </label>
+          </div>
+
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btn-tamper-edit" type="button"
+              class="btn-ghost px-2.5 py-1.5 font-mono text-[11px] font-medium hover:border-[#EF4444]/70 hover:text-[#EF4444] cursor-pointer text-left">
+              Edit Value
+            </button>
+            <button id="btn-tamper-rehash" type="button"
+              class="btn-ghost px-2.5 py-1.5 font-mono text-[11px] font-medium hover:border-[#F59E0B]/70 hover:text-[#F59E0B] cursor-pointer text-left">
+              Edit + Recompute Chain
+            </button>
+            <button id="btn-tamper-delete" type="button"
+              class="btn-ghost px-2.5 py-1.5 font-mono text-[11px] font-medium hover:border-[#EF4444]/70 hover:text-[#EF4444] cursor-pointer text-left">
+              Delete Block
+            </button>
+            <button id="btn-tamper-tail" type="button"
+              class="btn-ghost px-2.5 py-1.5 font-mono text-[11px] font-medium hover:border-[#EF4444]/70 hover:text-[#EF4444] cursor-pointer text-left">
+              Truncate Tail
+            </button>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- 5. CRYPTOGRAPHIC LEDGER TABLE (BOTTOM FULL WIDTH) -->
+    <section class="hud-panel" aria-label="Cryptographic ledger table">
+      <div class="px-3.5 py-2.5 border-b border-[#1F242D] flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+          <span class="micro-label text-[#ECEEF2]">Cryptographic Ledger Table</span>
+          <span class="font-mono text-[10px] text-[#7C8594]">NEWEST FIRST · LATEST 50 · CLICK ROW FOR FULL HASHES &amp; HMAC</span>
+        </div>
+        <span id="table-meta" class="font-mono text-[10px] text-[#7C8594] tabular-nums">0 ENTRIES</span>
+      </div>
+
+      <div class="overflow-x-auto thin-scroll">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="bg-[#0E1116] border-b border-[#1F242D]">
+              <th class="py-2 px-3 micro-label font-semibold">Block</th>
+              <th class="py-2 px-3 micro-label font-semibold">Timestamp (UTC)</th>
+              <th class="py-2 px-3 micro-label font-semibold">Batch / Device</th>
+              <th class="py-2 px-3 micro-label font-semibold">Temp</th>
+              <th class="py-2 px-3 micro-label font-semibold">Status</th>
+              <th class="py-2 px-3 micro-label font-semibold">Prev Hash</th>
+              <th class="py-2 px-3 micro-label font-semibold">Current Hash</th>
+              <th class="py-2 px-3 micro-label font-semibold text-right">[H] [L] [S]</th>
+            </tr>
+          </thead>
+          <tbody id="ledger-tbody" class="divide-y divide-[#1F242D] font-mono text-xs">
+            <!-- Populated safely via DOM APIs -->
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer class="flex flex-wrap items-center justify-between gap-2 pb-2 font-mono text-[10px] text-[#7C8594] tracking-[0.08em]">
+      <span>VAXGUARD TELEMETRY CONSOLE · SHA-256 + HMAC-SHA256 + ATOMIC ANCHOR</span>
+      <span>100% OFFLINE VENDORED: TAILWIND 3.4.17 · CHART.JS 4.4.7 · THREE.JS 0.187.0</span>
+    </footer>
+  </main>
+
+  <script type="module">
+    import * as THREE from '/static/vendor/three.module.min.js';
+
+    // -----------------------------------------------------------------------
+    // Application State
+    // -----------------------------------------------------------------------
+    const state = {
+      blocks: [],
+      summary: null,
+      verification: null, // null = NOT VERIFIED
+      selectedBlockIndex: null,
+      expandedBlocks: new Set(),
+      autoStreamTimer: null,
+      autoVerifyTimer: null,
+      lastRenderKey: '',
+      chart: null,
+      flashBlockIndex: null,
+      displayedTemp: null,
+      tempAnimFrame: null,
+      isScanning: false,
+      scanRevealSet: null, // Set of block indices revealed during scan sweep
+      scanTimeoutIds: [],
+    };
+
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+
+    // -----------------------------------------------------------------------
+    // Safe DOM Construction Helpers (Zero HTML injection anywhere)
+    // -----------------------------------------------------------------------
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined && text !== null) node.textContent = String(text);
+      return node;
+    }
+
+    function clearChildren(node) {
+      while (node.firstChild) node.removeChild(node.firstChild);
+    }
+
+    function makeSvg(paths, className, viewBox) {
+      const svg = document.createElementNS(SVG_NS, 'svg');
+      svg.setAttribute('viewBox', viewBox || '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '1.8');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      if (className) svg.setAttribute('class', className);
+      for (const p of paths) {
+        const s = document.createElementNS(SVG_NS, p.tag || 'path');
+        for (const [k, v] of Object.entries(p.attrs || {})) s.setAttribute(k, v);
+        svg.appendChild(s);
+      }
+      return svg;
+    }
+
+    function truncHash(h, n) {
+      if (!h) return '--';
+      const len = n || 10;
+      return h.length > len ? h.slice(0, len) + '…' : h;
+    }
+
+    function fmtTime(iso) {
+      if (!iso) return '--';
+      const d = new Date(iso);
+      return Number.isNaN(d.getTime()) ? iso : d.toISOString().replace('T', ' ').slice(0, 19);
+    }
+
+    function fmtDuration(sec) {
+      const s = Math.max(0, Number(sec) || 0);
+      if (s < 60) return s + 's';
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      if (m < 60) return r ? m + 'm ' + r + 's' : m + 'm';
+      return Math.floor(m / 60) + 'h ' + (m % 60) + 'm';
+    }
+
+    function formatReasonBadge(reason) {
+      const map = {
+        hash_mismatch: 'HASH MISMATCH',
+        bad_signature: 'BAD SIGNATURE',
+        link_broken: 'LINK BROKEN',
+        missing_block: 'MISSING',
+        anchor_mismatch: 'ANCHOR MISMATCH',
+      };
+      return map[reason] || String(reason).toUpperCase().replace(/_/g, ' ');
+    }
+
+    // -----------------------------------------------------------------------
+    // Cursor-Reactive Hairline Spotlight on .hud-panel cards
+    // -----------------------------------------------------------------------
+    function initSpotlight() {
+      document.addEventListener('pointermove', (e) => {
+        const panel = e.target && e.target.closest ? e.target.closest('.hud-panel') : null;
+        if (!panel) return;
+        const rect = panel.getBoundingClientRect();
+        panel.style.setProperty('--mx', (e.clientX - rect.left) + 'px');
+        panel.style.setProperty('--my', (e.clientY - rect.top) + 'px');
+      }, { passive: true });
+    }
+
+    // -----------------------------------------------------------------------
+    // Toasts & Clipboard
+    // -----------------------------------------------------------------------
+    function showToast(message, tone) {
+      const container = document.getElementById('toast-container');
+      const borderMap = {
+        ok: 'border-[#10B981]/60 text-[#ECEEF2]',
+        warn: 'border-[#F59E0B]/60 text-[#ECEEF2]',
+        crit: 'border-[#EF4444]/80 text-[#ECEEF2]',
+        info: 'border-[#394252] text-[#ECEEF2]',
+      };
+      const dotMap = {
+        ok: 'bg-[#10B981]',
+        warn: 'bg-[#F59E0B]',
+        crit: 'bg-[#EF4444]',
+        info: 'bg-[#7C8594]',
+      };
+      const toast = el(
+        'div',
+        'toast-in pointer-events-auto flex items-center gap-2.5 px-3 py-2 rounded bg-[#111419]/95 border font-mono text-[11px] ' +
+          (borderMap[tone] || borderMap.info)
+      );
+      toast.appendChild(el('span', 'w-1.5 h-1.5 rounded-full shrink-0 ' + (dotMap[tone] || dotMap.info)));
+      toast.appendChild(el('span', 'leading-snug', message));
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.transition = 'opacity 0.2s ease';
+        toast.style.opacity = '0';
+        setTimeout(() => toast.remove(), 210);
+      }, 3200);
+    }
+
+    async function copyText(text, label) {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        showToast('Copied ' + (label || 'value'), 'ok');
+        return true;
+      } catch {
+        showToast('Clipboard blocked by browser', 'crit');
+        return false;
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // Verification State Helpers
+    // -----------------------------------------------------------------------
+    function getBlockReasons(idx) {
+      if (!state.verification || !state.verification.details) return [];
+      return state.verification.details[String(idx)] || [];
+    }
+
+    function isBlockTampered(idx) {
+      return Boolean(state.verification && state.verification.tampered_blocks.includes(idx));
+    }
+
+    // -----------------------------------------------------------------------
+    // Procedural Three.js 3D Thermal Digital Twin
+    // -----------------------------------------------------------------------
+    const twinCtrl = {
+      ok: false,
+      renderer: null,
+      scene: null,
+      camera: null,
+      containerGroup: null,
+      ringGroup: null,
+      outerRing: null,
+      innerRing: null,
+      edgeMat: null,
+      glassMat: null,
+      vialCoreMats: [],
+      interiorLight: null,
+      rimLight: null,
+      particles: null,
+      particleSpeeds: null,
+      particleMat: null,
+      targetColor: new THREE.Color(0x06B6D4),
+      currentColor: new THREE.Color(0x06B6D4),
+      thermalMode: 'SAFE', // 'SAFE' | 'HEAT_BREACH' | 'COLD_BREACH'
+      tampered: false,
+      orbit: {
+        theta: 0.68,
+        phi: 1.08,
+        radius: 6.2,
+        targetTheta: 0.68,
+        targetPhi: 1.08,
+        targetRadius: 6.2,
+        dragging: false,
+        lastX: 0,
+        lastY: 0,
+      },
+      clock: null,
+      ringBaseRot: { x: Math.PI / 2, z: 0 },
+      baseRingPos: null,
+      updateCamera() {
+        const { theta, phi, radius } = this.orbit;
+        const clampedPhi = Math.max(0.28, Math.min(Math.PI - 0.28, phi));
+        this.camera.position.set(
+          radius * Math.sin(clampedPhi) * Math.sin(theta),
+          radius * Math.cos(clampedPhi),
+          radius * Math.sin(clampedPhi) * Math.cos(theta)
+        );
+        this.camera.lookAt(0, 0, 0);
+      },
+      setTelemetry(tempC, status, isTampered) {
+        const readout = document.getElementById('twin-temp-readout');
+        const stateLbl = document.getElementById('twin-state-readout');
+        const overlay = document.getElementById('twin-tamper-overlay');
+
+        this.tampered = Boolean(isTampered);
+        if (overlay) overlay.classList.toggle('hidden', !this.tampered);
+
+        if (tempC === null || tempC === undefined) {
+          this.thermalMode = 'SAFE';
+          this.targetColor.setHex(0x06B6D4);
+          if (readout) readout.textContent = '--°C';
+          if (stateLbl) {
+            stateLbl.textContent = this.tampered ? 'COMPROMISED' : 'STANDBY';
+            stateLbl.style.color = this.tampered ? '#EF4444' : '#7C8594';
+          }
+          return;
+        }
+
+        if (readout) {
+          readout.textContent = Number(tempC).toFixed(2) + '°C';
+        }
+
+        if (status === 'HEAT_BREACH' || tempC > 8.0) {
+          this.thermalMode = 'HEAT_BREACH';
+          this.targetColor.setHex(0xEF4444);
+          if (stateLbl) {
+            stateLbl.textContent = this.tampered ? 'HEAT + TAMPER' : 'HEAT BREACH';
+            stateLbl.style.color = '#EF4444';
+          }
+        } else if (status === 'COLD_BREACH' || tempC < 2.0) {
+          this.thermalMode = 'COLD_BREACH';
+          this.targetColor.setHex(0x38BDF8);
+          if (stateLbl) {
+            stateLbl.textContent = this.tampered ? 'COLD + TAMPER' : 'COLD BREACH';
+            stateLbl.style.color = this.tampered ? '#EF4444' : '#38BDF8';
+          }
+        } else {
+          this.thermalMode = 'SAFE';
+          this.targetColor.setHex(0x06B6D4);
+          if (stateLbl) {
+            stateLbl.textContent = this.tampered ? 'TAMPER ALERT' : 'NOMINAL';
+            stateLbl.style.color = this.tampered ? '#EF4444' : '#10B981';
+          }
+        }
+      },
+    };
+
+    function initDigitalTwin() {
+      const mount = document.getElementById('twin-viewport');
+      if (!mount) return;
+      try {
+        const width = Math.max(200, mount.clientWidth || 420);
+        const height = Math.max(200, mount.clientHeight || 280);
+
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x0B0D10, 0.055);
+
+        const camera = new THREE.PerspectiveCamera(38, width / height, 0.1, 100);
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(width, height);
+        renderer.setClearColor(0x0B0D10, 1);
+        mount.appendChild(renderer.domElement);
+
+        // Lighting
+        const ambient = new THREE.AmbientLight(0xffffff, 0.55);
+        scene.add(ambient);
+
+        const keyLight = new THREE.DirectionalLight(0xECEEF2, 1.15);
+        keyLight.position.set(5, 7, 5);
+        scene.add(keyLight);
+
+        const rimLight = new THREE.PointLight(0x10B981, 2.2, 14);
+        rimLight.position.set(-4, 2.5, -3);
+        scene.add(rimLight);
+
+        const interiorLight = new THREE.PointLight(0x06B6D4, 3.0, 6);
+        interiorLight.position.set(0, 0.2, 0);
+        scene.add(interiorLight);
+
+        // Subtle reference floor grid
+        const floorGrid = new THREE.GridHelper(9, 18, 0x263040, 0x151A22);
+        floorGrid.position.y = -1.65;
+        scene.add(floorGrid);
+
+        // Container assembly
+        const containerGroup = new THREE.Group();
+        scene.add(containerGroup);
+
+        // Base & top metallic frames
+        const metalMat = new THREE.MeshStandardMaterial({
+          color: 0x1C222D,
+          metalness: 0.78,
+          roughness: 0.32,
+        });
+        const basePlate = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.14, 1.88), metalMat);
+        basePlate.position.y = -0.96;
+        containerGroup.add(basePlate);
+
+        const topRim = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.1, 1.88), metalMat);
+        topRim.position.y = 0.94;
+        containerGroup.add(topRim);
+
+        // 4 vertical corner struts
+        const strutGeo = new THREE.CylinderGeometry(0.032, 0.032, 1.9, 8);
+        const strutCoords = [
+          [-1.29, -0.89],
+          [1.29, -0.89],
+          [-1.29, 0.89],
+          [1.29, 0.89],
+        ];
+        for (const [sx, sz] of strutCoords) {
+          const strut = new THREE.Mesh(strutGeo, metalMat);
+          strut.position.set(sx, -0.01, sz);
+          containerGroup.add(strut);
+        }
+
+        // Translucent acrylic/glass outer cryo-container
+        const boxGeo = new THREE.BoxGeometry(2.54, 1.8, 1.74);
+        const glassMat = new THREE.MeshPhysicalMaterial({
+          color: 0x182534,
+          transparent: true,
+          opacity: 0.18,
+          roughness: 0.12,
+          metalness: 0.1,
+          transmission: 0.25,
+          depthWrite: false,
+        });
+        const outerBox = new THREE.Mesh(boxGeo, glassMat);
+        containerGroup.add(outerBox);
+
+        // Crisp glowing EdgesGeometry wireframe
+        const edgeGeo = new THREE.EdgesGeometry(boxGeo);
+        const edgeMat = new THREE.LineBasicMaterial({
+          color: 0x10B981,
+          transparent: true,
+          opacity: 0.9,
+        });
+        const edgeWire = new THREE.LineSegments(edgeGeo, edgeMat);
+        containerGroup.add(edgeWire);
+
+        // Internal rack tray holding 3x2 array of 6 vaccine vials
+        const trayMat = new THREE.MeshStandardMaterial({
+          color: 0x222936,
+          metalness: 0.65,
+          roughness: 0.4,
+        });
+        const tray = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.12, 1.35), trayMat);
+        tray.position.y = -0.68;
+        containerGroup.add(tray);
+
+        const vialGlassGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.96, 18);
+        const vialCoreGeo = new THREE.CylinderGeometry(0.135, 0.135, 0.62, 14);
+        const vialCapGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.16, 18);
+        const vialNeckGeo = new THREE.CylinderGeometry(0.12, 0.15, 0.12, 14);
+
+        const vialGlassMat = new THREE.MeshPhysicalMaterial({
+          color: 0xDCE8F2,
+          transparent: true,
+          opacity: 0.28,
+          roughness: 0.08,
+          metalness: 0.05,
+          depthWrite: false,
+        });
+        const capMat = new THREE.MeshStandardMaterial({
+          color: 0xB8C1CE,
+          metalness: 0.9,
+          roughness: 0.22,
+        });
+
+        const vialCoreMats = [];
+        const xPositions = [-0.64, 0, 0.64];
+        const zPositions = [-0.34, 0.34];
+        for (const x of xPositions) {
+          for (const z of zPositions) {
+            const vialGroup = new THREE.Group();
+            vialGroup.position.set(x, -0.14, z);
+
+            const body = new THREE.Mesh(vialGlassGeo, vialGlassMat);
+            vialGroup.add(body);
+
+            const coreMat = new THREE.MeshStandardMaterial({
+              color: 0x06B6D4,
+              emissive: 0x06B6D4,
+              emissiveIntensity: 0.95,
+              roughness: 0.25,
+              metalness: 0.1,
+            });
+            vialCoreMats.push(coreMat);
+            const core = new THREE.Mesh(vialCoreGeo, coreMat);
+            core.position.y = -0.12;
+            vialGroup.add(core);
+
+            const neck = new THREE.Mesh(vialNeckGeo, vialGlassMat);
+            neck.position.y = 0.52;
+            vialGroup.add(neck);
+
+            const cap = new THREE.Mesh(vialCapGeo, capMat);
+            cap.position.y = 0.64;
+            vialGroup.add(cap);
+
+            containerGroup.add(vialGroup);
+          }
+        }
+
+        // Orbiting Cryptographic Security Ring
+        const ringGroup = new THREE.Group();
+        scene.add(ringGroup);
+
+        const outerRingGeo = new THREE.TorusGeometry(2.18, 0.028, 12, 72);
+        const outerRingMat = new THREE.MeshBasicMaterial({
+          color: 0x10B981,
+          wireframe: true,
+          transparent: true,
+          opacity: 0.58,
+        });
+        const outerRing = new THREE.Mesh(outerRingGeo, outerRingMat);
+        outerRing.rotation.x = Math.PI / 2.2;
+        ringGroup.add(outerRing);
+
+        const innerRingGeo = new THREE.TorusGeometry(1.98, 0.012, 6, 48);
+        const innerRingMat = new THREE.MeshBasicMaterial({
+          color: 0x7C8594,
+          wireframe: true,
+          transparent: true,
+          opacity: 0.42,
+        });
+        const innerRing = new THREE.Mesh(innerRingGeo, innerRingMat);
+        innerRing.rotation.x = Math.PI / 1.85;
+        innerRing.rotation.y = 0.35;
+        ringGroup.add(innerRing);
+
+        // Cryo / Heat floating particles
+        const particleCount = 110;
+        const positions = new Float32Array(particleCount * 3);
+        const speeds = new Float32Array(particleCount);
+        for (let i = 0; i < particleCount; i++) {
+          positions[i * 3] = (Math.random() - 0.5) * 4.4;
+          positions[i * 3 + 1] = (Math.random() - 0.5) * 3.0;
+          positions[i * 3 + 2] = (Math.random() - 0.5) * 3.4;
+          speeds[i] = 0.25 + Math.random() * 0.55;
+        }
+        const particleGeo = new THREE.BufferGeometry();
+        particleGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        const particleMat = new THREE.PointsMaterial({
+          color: 0x06B6D4,
+          size: 0.048,
+          transparent: true,
+          opacity: 0.65,
+          depthWrite: false,
+        });
+        const particles = new THREE.Points(particleGeo, particleMat);
+        scene.add(particles);
+
+        // Save refs
+        Object.assign(twinCtrl, {
+          ok: true,
+          renderer,
+          scene,
+          camera,
+          containerGroup,
+          ringGroup,
+          outerRing,
+          innerRing,
+          edgeMat,
+          glassMat,
+          vialCoreMats,
+          interiorLight,
+          rimLight,
+          particles,
+          particleSpeeds: speeds,
+          particleMat,
+          clock: new THREE.Clock(),
+        });
+        twinCtrl.updateCamera();
+
+        // Pointer drag-to-orbit & wheel zoom (zero external libraries)
+        const dom = renderer.domElement;
+        dom.addEventListener('pointerdown', (e) => {
+          twinCtrl.orbit.dragging = true;
+          twinCtrl.orbit.lastX = e.clientX;
+          twinCtrl.orbit.lastY = e.clientY;
+          try { dom.setPointerCapture(e.pointerId); } catch {}
+        });
+        dom.addEventListener('pointermove', (e) => {
+          if (!twinCtrl.orbit.dragging) return;
+          const dx = e.clientX - twinCtrl.orbit.lastX;
+          const dy = e.clientY - twinCtrl.orbit.lastY;
+          twinCtrl.orbit.lastX = e.clientX;
+          twinCtrl.orbit.lastY = e.clientY;
+          twinCtrl.orbit.targetTheta -= dx * 0.0085;
+          twinCtrl.orbit.targetPhi = Math.max(0.32, Math.min(Math.PI - 0.32, twinCtrl.orbit.targetPhi - dy * 0.0075));
+        });
+        const endDrag = () => { twinCtrl.orbit.dragging = false; };
+        dom.addEventListener('pointerup', endDrag);
+        dom.addEventListener('pointercancel', endDrag);
+        dom.addEventListener('pointerleave', endDrag);
+        dom.addEventListener('wheel', (e) => {
+          e.preventDefault();
+          twinCtrl.orbit.targetRadius = Math.max(3.6, Math.min(10.5, twinCtrl.orbit.targetRadius + e.deltaY * 0.004));
+        }, { passive: false });
+
+        // ResizeObserver for crisp responsive viewport
+        if (typeof ResizeObserver !== 'undefined') {
+          const ro = new ResizeObserver(() => {
+            const w = Math.max(160, mount.clientWidth);
+            const h = Math.max(160, mount.clientHeight);
+            camera.aspect = w / h;
+            camera.updateProjectionMatrix();
+            renderer.setSize(w, h);
+            renderer.render(scene, camera);
+          });
+          ro.observe(mount);
+        }
+
+        // Animation loop
+        const emeraldColor = new THREE.Color(0x10B981);
+        const crimsonColor = new THREE.Color(0xEF4444);
+        const animate = () => {
+          requestAnimationFrame(animate);
+          const dt = Math.min(0.05, twinCtrl.clock.getDelta());
+          const elapsed = twinCtrl.clock.elapsedTime;
+
+          // Gentle idle auto-rotation
+          if (!twinCtrl.orbit.dragging) {
+            twinCtrl.orbit.targetTheta += dt * (twinCtrl.tampered ? 0.34 : 0.2);
+          }
+          // Smooth camera damping
+          twinCtrl.orbit.theta += (twinCtrl.orbit.targetTheta - twinCtrl.orbit.theta) * 0.1;
+          twinCtrl.orbit.phi += (twinCtrl.orbit.targetPhi - twinCtrl.orbit.phi) * 0.1;
+          twinCtrl.orbit.radius += (twinCtrl.orbit.targetRadius - twinCtrl.orbit.radius) * 0.1;
+          twinCtrl.updateCamera();
+
+          // Smooth color interpolation for vial liquid cores
+          twinCtrl.currentColor.lerp(twinCtrl.targetColor, 0.06);
+          const isHeat = twinCtrl.thermalMode === 'HEAT_BREACH';
+          const isCold = twinCtrl.thermalMode === 'COLD_BREACH';
+
+          const pulse = isHeat
+            ? 0.9 + Math.sin(elapsed * 6.5) * 0.45
+            : isCold
+              ? 0.72 + Math.sin(elapsed * 1.4) * 0.12
+              : 0.85 + Math.sin(elapsed * 2.2) * 0.12;
+
+          for (const mat of twinCtrl.vialCoreMats) {
+            mat.color.copy(twinCtrl.currentColor);
+            mat.emissive.copy(twinCtrl.currentColor);
+            mat.emissiveIntensity = pulse;
+          }
+          twinCtrl.interiorLight.color.copy(twinCtrl.currentColor);
+          twinCtrl.interiorLight.intensity = isHeat ? 3.5 + Math.sin(elapsed * 6.5) * 1.2 : 2.6;
+
+          // Container vibration on heat breach or tamper glitch
+          if (twinCtrl.tampered) {
+            const glitch = Math.sin(elapsed * 37) > 0.72 ? (Math.random() - 0.5) * 0.06 : 0;
+            containerGroup.position.set(glitch, Math.sin(elapsed * 3.0) * 0.04, glitch * 0.6);
+          } else if (isHeat) {
+            containerGroup.position.set(
+              (Math.random() - 0.5) * 0.018,
+              Math.sin(elapsed * 2.4) * 0.03 + (Math.random() - 0.5) * 0.014,
+              (Math.random() - 0.5) * 0.018
+            );
+          } else {
+            containerGroup.position.set(0, Math.sin(elapsed * 1.4) * 0.04, 0);
+          }
+
+          // Outer wireframe & security ring state
+          if (twinCtrl.tampered) {
+            const flash = Math.sin(elapsed * 14) > 0 ? 1.0 : 0.42;
+            edgeMat.color.copy(crimsonColor);
+            edgeMat.opacity = flash;
+            outerRing.material.color.copy(crimsonColor);
+            outerRing.material.opacity = 0.85;
+            innerRing.material.color.copy(crimsonColor);
+            rimLight.color.copy(crimsonColor);
+
+            // Erratic fractured ring tilt
+            outerRing.rotation.x = Math.PI / 2.2 + Math.sin(elapsed * 7.2) * 0.48;
+            outerRing.rotation.y = Math.cos(elapsed * 5.8) * 0.52;
+            outerRing.rotation.z += dt * 1.8;
+            innerRing.rotation.x = Math.PI / 1.85 - Math.sin(elapsed * 9.5) * 0.6;
+            innerRing.rotation.z -= dt * 2.6;
+            ringGroup.rotation.y += dt * 0.9;
+          } else {
+            const frameCol = isHeat ? crimsonColor : (isCold ? twinCtrl.targetColor : emeraldColor);
+            edgeMat.color.lerp(frameCol, 0.08);
+            edgeMat.opacity = isHeat ? 0.72 + Math.sin(elapsed * 6) * 0.25 : 0.88;
+            outerRing.material.color.lerp(frameCol, 0.08);
+            outerRing.material.opacity = 0.52;
+            innerRing.material.color.setHex(0x7C8594);
+            rimLight.color.lerp(frameCol, 0.08);
+
+            outerRing.rotation.x += (Math.PI / 2.2 - outerRing.rotation.x) * 0.08;
+            outerRing.rotation.y += (0 - outerRing.rotation.y) * 0.08;
+            outerRing.rotation.z += dt * 0.45;
+            innerRing.rotation.x += (Math.PI / 1.85 - innerRing.rotation.x) * 0.08;
+            innerRing.rotation.z -= dt * 0.35;
+            ringGroup.rotation.y += dt * 0.22;
+          }
+
+          // Particles drift (downward calm cryo, faster upward heat waves, slow frost)
+          const posAttr = twinCtrl.particles.geometry.getAttribute('position');
+          const arr = posAttr.array;
+          const dir = isHeat ? 1.0 : -1.0;
+          const speedMult = isHeat ? 2.1 : (isCold ? 0.45 : 0.85);
+          twinCtrl.particleMat.color.copy(twinCtrl.currentColor);
+          twinCtrl.particleMat.opacity = isHeat ? 0.78 : (isCold ? 0.55 : 0.58);
+
+          for (let i = 0; i < particleCount; i++) {
+            arr[i * 3 + 1] += dir * twinCtrl.particleSpeeds[i] * speedMult * dt;
+            if (arr[i * 3 + 1] > 1.65) arr[i * 3 + 1] = -1.55;
+            if (arr[i * 3 + 1] < -1.55) arr[i * 3 + 1] = 1.65;
+          }
+          posAttr.needsUpdate = true;
+
+          renderer.render(scene, camera);
+        };
+        animate();
+      } catch (err) {
+        console.warn('3D Digital Twin WebGL unavailable:', err);
+        const fallback = el(
+          'div',
+          'w-full h-full flex flex-col items-center justify-center gap-1 font-mono text-[11px] text-[#7C8594] p-4 text-center',
+          '3D DIGITAL TWIN STANDBY — WEBGL CONTEXT UNAVAILABLE'
+        );
+        mount.appendChild(fallback);
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // API Client (Unchanged endpoints/payloads)
+    // -----------------------------------------------------------------------
+    async function apiFetch(url, options) {
+      const resp = await fetch(url, options);
+      let data = null;
+      const ct = resp.headers.get('content-type') || '';
+      if (ct.includes('application/json')) {
+        data = await resp.json();
+      }
+      if (!resp.ok) {
+        const msg = (data && data.detail)
+          ? (typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail))
+          : ('HTTP ' + resp.status);
+        const err = new Error(msg);
+        err.status = resp.status;
+        throw err;
+      }
+      return data;
+    }
+
+    async function checkDemoMode() {
+      try {
+        await apiFetch('/api/demo/status');
+      } catch (err) {
+        if (err.status === 404) {
+          const lab = document.getElementById('threat-lab-card');
+          if (lab) lab.classList.add('hidden');
+        }
+      }
+    }
+
+    async function fetchLedger(forceRender) {
+      try {
+        const data = await apiFetch('/api/ledger?limit=200');
+        state.blocks = Array.isArray(data.blocks) ? data.blocks : [];
+        state.summary = data.summary || null;
+
+        const key = JSON.stringify({
+          b: state.blocks.map((x) => [x.block_index, x.temp_c, x.status, x.current_hash]),
+          v: state.verification,
+          s: state.selectedBlockIndex,
+          e: Array.from(state.expandedBlocks).sort((a, b) => a - b),
+        });
+        if (forceRender || key !== state.lastRenderKey) {
+          state.lastRenderKey = key;
+          renderAll();
+        }
+      } catch (err) {
+        console.error('Ledger poll failed:', err);
+      }
+    }
+
+    function clearScanTimers() {
+      for (const id of state.scanTimeoutIds) clearTimeout(id);
+      state.scanTimeoutIds = [];
+      state.isScanning = false;
+      state.scanRevealSet = null;
+      const tag = document.getElementById('scan-status-tag');
+      if (tag) tag.classList.add('hidden');
+    }
+
+    async function runVerify(silent) {
+      try {
+        clearScanTimers();
+        const res = await apiFetch('/api/verify');
+        state.verification = res;
+
+        // Animated 50ms-per-block left-to-right verification scan sweep
+        if (!silent) {
+          const nodes = getPipelineItems();
+          if (nodes.length > 0) {
+            state.isScanning = true;
+            state.scanRevealSet = new Set();
+            const tag = document.getElementById('scan-status-tag');
+            if (tag) tag.classList.remove('hidden');
+
+            // Render pipeline first with unverified nodes ready for sweep
+            renderChainVisualizer();
+            nodes.forEach((item, pos) => {
+              const tStart = setTimeout(() => {
+                const nodeEl = document.getElementById('chain-node-' + item.index);
+                if (nodeEl) nodeEl.classList.add('is-scanning');
+              }, pos * 50);
+              const tLock = setTimeout(() => {
+                if (state.scanRevealSet) state.scanRevealSet.add(item.index);
+                applySingleNodeVerificationStyle(item);
+                const nodeEl = document.getElementById('chain-node-' + item.index);
+                if (nodeEl) nodeEl.classList.remove('is-scanning');
+              }, pos * 50 + 210);
+              state.scanTimeoutIds.push(tStart, tLock);
+            });
+
+            const tEnd = setTimeout(() => {
+              state.isScanning = false;
+              state.scanRevealSet = null;
+              if (tag) tag.classList.add('hidden');
+              state.lastRenderKey = '';
+              renderAll();
+            }, nodes.length * 50 + 280);
+            state.scanTimeoutIds.push(tEnd);
+          }
+        }
+
+        // Update command bar, 3D twin, chart & table right away
+        renderHeader();
+        renderKpis();
+        renderChart();
+        renderLedgerTable();
+        syncTwinState();
+        if (silent) renderChainVisualizer();
+
+        if (!silent) {
+          if (res.valid) {
+            showToast('VERIFIED • All ' + res.blocks_checked + ' blocks passed SHA-256 + HMAC + anchor', 'ok');
+          } else {
+            showToast('TAMPER DETECTED AT BLOCK #' + res.first_broken_index, 'crit');
+          }
+        }
+      } catch (err) {
+        showToast('Verification failed: ' + err.message, 'crit');
+      }
+    }
+
+    async function exportAudit() {
+      try {
+        const resp = await fetch('/api/export');
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'vaxguard-audit-report.json';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast('Exported vaxguard-audit-report.json', 'ok');
+      } catch (err) {
+        showToast('Export failed: ' + err.message, 'crit');
+      }
+    }
+
+    async function resetDemo() {
+      try {
+        clearScanTimers();
+        stopAutoStream();
+        await apiFetch('/api/demo/reset', { method: 'POST' });
+        state.verification = null;
+        state.expandedBlocks.clear();
+        state.selectedBlockIndex = null;
+        state.lastRenderKey = '';
+        await fetchLedger(true);
+        showToast('Ledger reset & re-seeded with 5 clean blocks', 'info');
+      } catch (err) {
+        showToast('Reset failed: ' + err.message, 'crit');
+      }
+    }
+
+    async function logDemoReading(kind, silent) {
+      try {
+        const block = await apiFetch('/api/demo/reading', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind }),
+        });
+        await fetchLedger(true);
+        if (!silent) {
+          showToast(
+            'BLK #' + block.block_index + ' · ' + Number(block.temp_c).toFixed(2) + '°C · ' + block.status,
+            block.status === 'SAFE' ? 'ok' : 'warn'
+          );
+        }
+      } catch (err) {
+        showToast('Log failed: ' + err.message, 'crit');
+      }
+    }
+
+    async function runScenario() {
+      const name = document.getElementById('scenario-select').value;
+      try {
+        const res = await apiFetch('/api/demo/scenario/' + encodeURIComponent(name), { method: 'POST' });
+        await fetchLedger(true);
+        showToast('Scenario "' + name.replace(/_/g, ' ') + '" logged ' + res.count + ' blocks', 'warn');
+      } catch (err) {
+        showToast('Scenario failed: ' + err.message, 'crit');
+      }
+    }
+
+    async function runTamper(mode) {
+      const idxRaw = document.getElementById('tamper-block-index').value;
+      const tempRaw = document.getElementById('tamper-new-temp').value;
+      const body = { mode };
+      if (mode !== 'truncate_tail') {
+        const idx = parseInt(idxRaw, 10);
+        if (Number.isNaN(idx) || idx < 0) {
+          showToast('Enter a valid non-negative block index', 'warn');
+          return;
+        }
+        body.block_index = idx;
+      }
+      if ((mode === 'edit' || mode === 'edit_rehash') && tempRaw !== '') {
+        const t = parseFloat(tempRaw);
+        if (Number.isNaN(t) || t < -40 || t > 60) {
+          showToast('Temp override must be between -40 and 60°C', 'warn');
+          return;
+        }
+        body.new_temp_c = t;
+      }
+      try {
+        const res = await apiFetch('/api/demo/tamper', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        await fetchLedger(true);
+        const notes = {
+          edit: 'SQL edit injected on BLK #' + res.block_index + ' — click Verify Integrity',
+          edit_rehash: 'Chain recomputed from BLK #' + res.block_index + ' — click Verify Integrity',
+          delete_block: 'Deleted BLK #' + res.block_index + ' from SQLite — click Verify Integrity',
+          truncate_tail: 'Truncated tail BLK #' + res.block_index + ' — click Verify Integrity',
+        };
+        showToast(notes[mode] || 'Tamper action executed', 'warn');
+      } catch (err) {
+        showToast('Tamper failed: ' + err.message, 'crit');
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // Block Selection & Toggles
+    // -----------------------------------------------------------------------
+    function selectBlock(blockIndex, scrollToTable) {
+      state.selectedBlockIndex = blockIndex;
+      const input = document.getElementById('tamper-block-index');
+      if (input && blockIndex !== null && blockIndex !== undefined) {
+        input.value = String(blockIndex);
+      }
+      if (scrollToTable) {
+        state.expandedBlocks.add(blockIndex);
+        state.flashBlockIndex = blockIndex;
+      }
+      state.lastRenderKey = '';
+      renderAll();
+
+      if (scrollToTable) {
+        setTimeout(() => {
+          const row = document.getElementById('ledger-row-' + blockIndex);
+          if (row) {
+            row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            row.classList.remove('row-flash');
+            void row.offsetWidth;
+            row.classList.add('row-flash');
+          }
+        }, 40);
+      }
+    }
+
+    function setToggleState(btn, isOn) {
+      btn.setAttribute('aria-checked', String(isOn));
+      btn.classList.toggle('is-on', isOn);
+    }
+
+    function stopAutoStream() {
+      if (state.autoStreamTimer) {
+        clearInterval(state.autoStreamTimer);
+        state.autoStreamTimer = null;
+      }
+      const btn = document.getElementById('auto-stream-toggle');
+      if (btn) setToggleState(btn, false);
+      const bulb = document.getElementById('live-stream-bulb');
+      const lbl = document.getElementById('live-stream-label');
+      if (bulb) bulb.className = 'w-1.5 h-1.5 rounded-full bg-[#7C8594]';
+      if (lbl) {
+        lbl.textContent = 'IDLE';
+        lbl.className = 'text-[#7C8594]';
+      }
+    }
+
+    function toggleAutoStream() {
+      const btn = document.getElementById('auto-stream-toggle');
+      if (state.autoStreamTimer) {
+        stopAutoStream();
+        showToast('Auto-Stream paused', 'info');
+      } else {
+        setToggleState(btn, true);
+        const bulb = document.getElementById('live-stream-bulb');
+        const lbl = document.getElementById('live-stream-label');
+        if (bulb) bulb.className = 'w-1.5 h-1.5 rounded-full bg-[#10B981] signal-pulse';
+        if (lbl) {
+          lbl.textContent = 'STREAMING';
+          lbl.className = 'text-[#10B981]';
+        }
+        logDemoReading('auto', true);
+        state.autoStreamTimer = setInterval(() => logDemoReading('auto', true), 3000);
+        showToast('Auto-Stream active (3s interval)', 'ok');
+      }
+    }
+
+    function toggleAutoVerify() {
+      const btn = document.getElementById('auto-verify-toggle');
+      if (state.autoVerifyTimer) {
+        clearInterval(state.autoVerifyTimer);
+        state.autoVerifyTimer = null;
+        setToggleState(btn, false);
+        showToast('Auto-Verify disabled', 'info');
+      } else {
+        setToggleState(btn, true);
+        runVerify(true);
+        state.autoVerifyTimer = setInterval(() => runVerify(true), 10000);
+        showToast('Auto-Verify enabled (10s interval)', 'info');
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // Rolling Tabular Temperature Animation
+    // -----------------------------------------------------------------------
+    function animateLatestTemp(target) {
+      const node = document.getElementById('kpi-latest-temp');
+      if (!node) return;
+      if (target === null || target === undefined) {
+        state.displayedTemp = null;
+        node.textContent = '--';
+        return;
+      }
+      const end = Number(target);
+      const start = state.displayedTemp === null ? end : state.displayedTemp;
+      if (state.tempAnimFrame) cancelAnimationFrame(state.tempAnimFrame);
+      if (Math.abs(end - start) < 0.01) {
+        state.displayedTemp = end;
+        node.textContent = end.toFixed(2);
+        return;
+      }
+      const t0 = performance.now();
+      const dur = 320;
+      const step = (now) => {
+        const p = Math.min(1, (now - t0) / dur);
+        const eased = 1 - Math.pow(1 - p, 3);
+        const cur = start + (end - start) * eased;
+        state.displayedTemp = cur;
+        node.textContent = cur.toFixed(2);
+        if (p < 1) {
+          state.tempAnimFrame = requestAnimationFrame(step);
+        } else {
+          state.displayedTemp = end;
+          node.textContent = end.toFixed(2);
+          state.tempAnimFrame = null;
+        }
+      };
+      state.tempAnimFrame = requestAnimationFrame(step);
+    }
+
+    // -----------------------------------------------------------------------
+    // Render Pipeline
+    // -----------------------------------------------------------------------
+    function syncTwinState() {
+      const s = state.summary;
+      const tampered = Boolean(state.verification && !state.verification.valid);
+      twinCtrl.setTelemetry(s ? s.latest_temp : null, s ? s.latest_status : null, tampered);
+    }
+
+    function renderAll() {
+      renderHeader();
+      renderKpis();
+      if (!state.isScanning) renderChainVisualizer();
+      renderChart();
+      renderExcursions();
+      renderLedgerTable();
+      syncTwinState();
+    }
+
+    function renderHeader() {
+      const s = state.summary;
+      const headHash = (s && s.head_hash) ? s.head_hash : '0'.repeat(64);
+      document.getElementById('head-hash-text').textContent = headHash.slice(0, 10);
+
+      const strip = document.getElementById('integrity-strip');
+      const dot = document.getElementById('integrity-dot');
+      const label = document.getElementById('integrity-label');
+      const caption = document.getElementById('integrity-caption');
+      const cmdDot = document.getElementById('cmd-live-dot');
+      const reticles = ['rc-tl', 'rc-tr', 'rc-bl', 'rc-br'].map((id) => document.getElementById(id));
+
+      const v = state.verification;
+      if (!v) {
+        strip.className = 'reticle-box flex flex-col justify-center gap-0.5 px-3 py-1 rounded bg-[#111419] border border-[#F59E0B]/35 min-w-0 max-w-full flex-1';
+        dot.className = 'w-2 h-2 rounded-full bg-[#F59E0B] shrink-0';
+        label.textContent = 'NOT VERIFIED';
+        label.className = 'font-mono text-[10px] font-bold tracking-[0.1em] text-[#F59E0B] truncate';
+        caption.textContent = 'Awaiting audit scan — click Verify Integrity';
+        caption.className = 'font-mono text-[10px] text-[#7C8594] truncate leading-tight';
+        cmdDot.className = 'w-2 h-2 rounded-full bg-[#10B981] signal-pulse shrink-0';
+        for (const r of reticles) r.classList.add('hidden');
+      } else if (v.valid) {
+        strip.className = 'reticle-box flex flex-col justify-center gap-0.5 px-3 py-1 rounded bg-[#10B981]/10 border border-[#10B981]/60 min-w-0 max-w-full flex-1';
+        dot.className = 'w-2 h-2 rounded-full bg-[#10B981] shrink-0';
+        label.textContent = 'VERIFIED • SHA-256 + HMAC + ANCHOR OK';
+        label.className = 'font-mono text-[10px] font-bold tracking-[0.1em] text-[#10B981] truncate';
+        caption.textContent = v.reason || 'All blocks passed integrity checks';
+        caption.className = 'font-mono text-[10px] text-[#ECEEF2]/80 truncate leading-tight';
+        cmdDot.className = 'w-2 h-2 rounded-full bg-[#10B981] signal-pulse shrink-0';
+        for (const r of reticles) r.classList.add('hidden');
+      } else {
+        strip.className = 'reticle-box flex flex-col justify-center gap-0.5 px-3 py-1 rounded bg-[#EF4444]/10 border border-[#EF4444]/75 min-w-0 max-w-full flex-1';
+        dot.className = 'w-2 h-2 rounded-full bg-[#EF4444] signal-pulse shrink-0';
+        label.textContent = 'TAMPER DETECTED AT BLOCK #' + v.first_broken_index;
+        label.className = 'font-mono text-[10px] font-bold tracking-[0.1em] text-[#EF4444] truncate';
+        caption.textContent = v.reason || 'Cryptographic integrity failure detected';
+        caption.title = v.reason || '';
+        caption.className = 'font-mono text-[10px] text-[#ECEEF2] truncate leading-tight';
+        cmdDot.className = 'w-2 h-2 rounded-full bg-[#EF4444] signal-pulse shrink-0';
+        for (const r of reticles) r.classList.remove('hidden');
+      }
+    }
+
+    function renderKpis() {
+      const s = state.summary;
+      if (!s) return;
+
+      animateLatestTemp(s.latest_temp);
+      const tempNode = document.getElementById('kpi-latest-temp');
+      const badge = document.getElementById('kpi-temp-badge');
+      const needle = document.getElementById('env-needle');
+
+      if (s.latest_temp === null || s.latest_temp === undefined) {
+        badge.textContent = 'EMPTY';
+        badge.className = 'font-mono text-[9px] font-bold px-1.5 py-0.5 rounded border border-[#262C36] text-[#7C8594]';
+        tempNode.className = 'font-mono text-2xl font-bold tabular-nums leading-none text-[#7C8594]';
+      } else {
+        const t = Number(s.latest_temp);
+        // Map [-5, 20] -> [0%, 100%]
+        const pct = Math.max(0, Math.min(100, ((t - (-5)) / 25) * 100));
+        needle.style.left = pct.toFixed(1) + '%';
+
+        if (s.latest_status === 'SAFE') {
+          badge.textContent = 'SAFE';
+          badge.className = 'font-mono text-[9px] font-bold px-1.5 py-0.5 rounded border border-[#10B981]/60 bg-[#10B981]/10 text-[#10B981]';
+          tempNode.className = 'font-mono text-2xl font-bold tabular-nums leading-none text-[#10B981]';
+          needle.style.backgroundColor = '#10B981';
+        } else if (s.latest_status === 'COLD_BREACH') {
+          badge.textContent = 'COLD';
+          badge.className = 'font-mono text-[9px] font-bold px-1.5 py-0.5 rounded border border-[#38BDF8]/60 bg-[#38BDF8]/10 text-[#38BDF8]';
+          tempNode.className = 'font-mono text-2xl font-bold tabular-nums leading-none text-[#38BDF8]';
+          needle.style.backgroundColor = '#38BDF8';
+        } else {
+          badge.textContent = 'BREACH';
+          badge.className = 'font-mono text-[9px] font-bold px-1.5 py-0.5 rounded border border-[#EF4444]/70 bg-[#EF4444]/10 text-[#EF4444]';
+          tempNode.className = 'font-mono text-2xl font-bold tabular-nums leading-none text-[#EF4444]';
+          needle.style.backgroundColor = '#EF4444';
+        }
+      }
+
+      document.getElementById('kpi-batch').textContent = s.active_batch || '--';
+      document.getElementById('kpi-device').textContent = s.active_device || '--';
+      document.getElementById('kpi-total-blocks').textContent = String(s.total_blocks);
+
+      const breachEl = document.getElementById('kpi-breaches');
+      const breachTag = document.getElementById('kpi-breach-tag');
+      breachEl.textContent = String(s.breach_count);
+      if (s.breach_count > 0) {
+        breachEl.className = 'font-mono text-xl font-bold tabular-nums leading-none text-[#EF4444]';
+        breachTag.className = 'font-mono text-[10px] text-[#EF4444]';
+      } else {
+        breachEl.className = 'font-mono text-xl font-bold tabular-nums leading-none text-[#10B981]';
+        breachTag.className = 'font-mono text-[10px] text-[#7C8594]';
+      }
+
+      const tir = Number(s.time_in_range_pct ?? 100);
+      const tirEl = document.getElementById('kpi-tir');
+      const tirBar = document.getElementById('kpi-tir-bar');
+      tirEl.textContent = tir.toFixed(1);
+      tirBar.style.width = Math.max(0, Math.min(100, tir)) + '%';
+      if (tir < 80) {
+        tirEl.className = 'font-mono text-2xl font-bold tabular-nums leading-none text-[#EF4444]';
+        tirBar.className = 'h-full bg-[#EF4444] transition-all duration-300';
+      } else if (tir < 95) {
+        tirEl.className = 'font-mono text-2xl font-bold tabular-nums leading-none text-[#F59E0B]';
+        tirBar.className = 'h-full bg-[#F59E0B] transition-all duration-300';
+      } else {
+        tirEl.className = 'font-mono text-2xl font-bold tabular-nums leading-none text-[#10B981]';
+        tirBar.className = 'h-full bg-[#10B981] transition-all duration-300';
+      }
+
+      document.getElementById('kpi-mkt').textContent =
+        (s.mkt_c === null || s.mkt_c === undefined) ? '--' : Number(s.mkt_c).toFixed(2);
+    }
+
+    function getPipelineItems() {
+      const recent = state.blocks.slice(-15);
+      const map = new Map();
+      for (const b of recent) {
+        map.set(b.block_index, { kind: 'block', index: b.block_index, block: b });
+      }
+      if (state.verification && state.verification.missing_blocks.length > 0) {
+        const minIdx = recent.length ? recent[0].block_index : 0;
+        for (const m of state.verification.missing_blocks) {
+          if (m >= minIdx || recent.length < 15) {
+            if (!map.has(m)) map.set(m, { kind: 'missing', index: m });
+          }
+        }
+      }
+      return Array.from(map.values()).sort((a, b) => a.index - b.index);
+    }
+
+    function applySingleNodeVerificationStyle(item) {
+      const node = document.getElementById('chain-node-' + item.index);
+      const statusEl = document.getElementById('chain-status-' + item.index);
+      if (!node || !statusEl) return;
+      const reasons = getBlockReasons(item.index);
+      const revealed = Boolean(state.verification && (!state.isScanning || (state.scanRevealSet && state.scanRevealSet.has(item.index))));
+
+      if (item.kind === 'missing') {
+        node.className = 'chain-node shrink-0 w-[114px] h-[58px] px-2.5 py-1.5 rounded border border-dashed border-[#EF4444] bg-[#EF4444]/10 flex flex-col justify-between text-left cursor-pointer';
+        statusEl.textContent = reasons.includes('anchor_mismatch') ? 'ANCHOR GAP' : 'MISSING';
+        statusEl.className = 'font-mono text-[9px] font-bold tracking-[0.06em] text-[#EF4444] truncate';
+        return;
+      }
+
+      const b = item.block;
+      const tampered = revealed && isBlockTampered(b.block_index);
+      const verifiedOk = revealed && !tampered;
+      const selected = state.selectedBlockIndex === b.block_index;
+
+      let border = 'border-[#262C36] bg-[#171C24] hover:border-[#4B5565]';
+      if (tampered) border = 'border-[#EF4444] bg-[#EF4444]/10 crit-blink';
+      else if (verifiedOk) border = 'border-[#10B981]/65 bg-[#10B981]/10';
+      if (selected) border += ' ring-1 ring-[#ECEEF2]';
+
+      node.className = 'chain-node shrink-0 w-[114px] h-[58px] px-2.5 py-1.5 rounded border flex flex-col justify-between text-left cursor-pointer ' + border;
+
+      if (tampered) {
+        statusEl.textContent = formatReasonBadge(reasons[0]);
+        statusEl.className = 'font-mono text-[9px] font-bold tracking-[0.05em] text-[#EF4444] truncate';
+      } else if (verifiedOk) {
+        statusEl.textContent = 'VERIFIED';
+        statusEl.className = 'font-mono text-[9px] font-bold tracking-[0.06em] text-[#10B981] truncate';
+      } else {
+        statusEl.textContent = b.status === 'SAFE' ? 'SAFE' : (b.status === 'COLD_BREACH' ? 'COLD' : 'HEAT');
+        statusEl.className = 'font-mono text-[9px] tracking-[0.06em] truncate ' +
+          (b.status === 'SAFE' ? 'text-[#7C8594]' : (b.status === 'COLD_BREACH' ? 'text-[#38BDF8]' : 'text-[#EF4444]'));
+      }
+    }
+
+    function renderChainVisualizer() {
+      const container = document.getElementById('chain-visualizer');
+      clearChildren(container);
+      const items = getPipelineItems();
+      if (items.length === 0) {
+        container.appendChild(el('span', 'font-mono text-xs text-[#7C8594]', 'NO BLOCKS IN LEDGER'));
+        return;
+      }
+
+      items.forEach((item, pos) => {
+        if (pos > 0) {
+          const prev = items[pos - 1];
+          const revealed = Boolean(state.verification && !state.isScanning);
+          const broken = revealed && (
+            prev.kind === 'missing' ||
+            item.kind === 'missing' ||
+            getBlockReasons(item.index).includes('link_broken')
+          );
+          const okLink = revealed && !broken && !isBlockTampered(item.index);
+          const stroke = broken ? '#EF4444' : (okLink ? '#10B981' : '#394252');
+
+          const arrowWrap = el('div', 'shrink-0 w-7 flex items-center justify-center');
+          const arrow = makeSvg(
+            [
+              { attrs: { d: 'M1 6H19' }, tag: 'path' },
+              { attrs: { d: 'M15 2L20 6L15 10' }, tag: 'path' },
+            ],
+            'w-5 h-3',
+            '0 0 22 12'
+          );
+          arrow.setAttribute('stroke', stroke);
+          if (broken) arrow.setAttribute('stroke-dasharray', '3 2');
+          arrowWrap.appendChild(arrow);
+          container.appendChild(arrowWrap);
+        }
+
+        const btn = el('button', 'chain-node shrink-0 w-[114px] h-[58px] px-2.5 py-1.5 rounded border flex flex-col justify-between text-left cursor-pointer');
+        btn.type = 'button';
+        btn.id = 'chain-node-' + item.index;
+        btn.addEventListener('click', () => selectBlock(item.index, true));
+
+        if (item.kind === 'missing') {
+          const top = el('div', 'flex items-center justify-between w-full');
+          top.appendChild(el('span', 'font-mono text-[11px] font-bold text-[#EF4444] tabular-nums', '#' + item.index));
+          top.appendChild(el('span', 'font-mono text-[9px] text-[#EF4444]', '✕'));
+          btn.appendChild(top);
+          btn.appendChild(el('div', 'font-mono text-[11px] font-bold text-[#EF4444]', 'MISSING'));
+          const st = el('div', 'font-mono text-[9px] font-bold text-[#EF4444] truncate', 'DELETED');
+          st.id = 'chain-status-' + item.index;
+          btn.appendChild(st);
+        } else {
+          const b = item.block;
+          const top = el('div', 'flex items-center justify-between w-full');
+          top.appendChild(el('span', 'font-mono text-[11px] font-bold text-[#ECEEF2] tabular-nums', '#' + b.block_index));
+          top.appendChild(el('span', 'font-mono text-[9px] text-[#7C8594]', b.current_hash.slice(0, 6)));
+          btn.appendChild(top);
+
+          const tempCls = b.status === 'SAFE' ? 'text-[#ECEEF2]' : (b.status === 'COLD_BREACH' ? 'text-[#38BDF8]' : 'text-[#EF4444]');
+          btn.appendChild(el('div', 'font-mono text-xs font-bold tabular-nums ' + tempCls, Number(b.temp_c).toFixed(2) + '°C'));
+
+          const st = el('div', 'font-mono text-[9px] truncate', '');
+          st.id = 'chain-status-' + item.index;
+          btn.appendChild(st);
+        }
+
+        container.appendChild(btn);
+        applySingleNodeVerificationStyle(item);
+      });
+    }
+
+    // -----------------------------------------------------------------------
+    // Chart.js Live Telemetry Chart (razor-thin 1.5px line + safe zone band)
+    // -----------------------------------------------------------------------
+    const safeBandPlugin = {
+      id: 'vaxSafeBand',
+      beforeDatasetsDraw(chart) {
+        const { ctx, chartArea, scales } = chart;
+        if (!chartArea || !scales.y) return;
+        const yTop = scales.y.getPixelForValue(8.0);
+        const yBot = scales.y.getPixelForValue(2.0);
+        const top = Math.max(chartArea.top, Math.min(yTop, yBot));
+        const bot = Math.min(chartArea.bottom, Math.max(yTop, yBot));
+
+        ctx.save();
+        if (bot > top) {
+          ctx.fillStyle = 'rgba(16, 185, 129, 0.08)';
+          ctx.fillRect(chartArea.left, top, chartArea.right - chartArea.left, bot - top);
+        }
+
+        ctx.setLineDash([4, 4]);
+        ctx.lineWidth = 1;
+        if (yTop >= chartArea.top && yTop <= chartArea.bottom) {
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.55)';
+          ctx.beginPath();
+          ctx.moveTo(chartArea.left, yTop);
+          ctx.lineTo(chartArea.right, yTop);
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(239, 68, 68, 0.85)';
+          ctx.font = '600 9px ui-monospace, monospace';
+          ctx.fillText('MAX 8.0°C', chartArea.left + 6, yTop - 4);
+        }
+        if (yBot >= chartArea.top && yBot <= chartArea.bottom) {
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
+          ctx.beginPath();
+          ctx.moveTo(chartArea.left, yBot);
+          ctx.lineTo(chartArea.right, yBot);
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.8)';
+          ctx.font = '600 9px ui-monospace, monospace';
+          ctx.fillText('MIN 2.0°C', chartArea.left + 6, yBot + 10);
+        }
+        ctx.restore();
+      },
+    };
+
+    function renderChart() {
+      const canvas = document.getElementById('telemetry-chart');
+      if (!canvas || typeof Chart === 'undefined') return;
+      const ctx = canvas.getContext('2d');
+
+      const labels = state.blocks.map((b) => '#' + b.block_index);
+      const temps = state.blocks.map((b) => Number(b.temp_c));
+      const pointBg = state.blocks.map((b) => {
+        if (isBlockTampered(b.block_index)) return '#0B0D10';
+        if (b.status === 'HEAT_BREACH') return '#EF4444';
+        if (b.status === 'COLD_BREACH') return '#38BDF8';
+        return '#10B981';
+      });
+      const pointBorder = state.blocks.map((b) => {
+        if (isBlockTampered(b.block_index)) return '#EF4444';
+        if (b.status === 'HEAT_BREACH') return '#EF4444';
+        if (b.status === 'COLD_BREACH') return '#38BDF8';
+        return '#10B981';
+      });
+      const pointRadii = state.blocks.map((b) => (isBlockTampered(b.block_index) ? 6.5 : (b.status === 'SAFE' ? 3 : 4.5)));
+      const pointWidths = state.blocks.map((b) => (isBlockTampered(b.block_index) ? 2.5 : 1));
+
+      const minY = Math.floor(temps.length ? Math.min(0, ...temps) - 1 : -1);
+      const maxY = Math.ceil(temps.length ? Math.max(10, ...temps) + 1.5 : 12);
+
+      const grad = ctx.createLinearGradient(0, 0, 0, 290);
+      grad.addColorStop(0, 'rgba(236, 238, 242, 0.12)');
+      grad.addColorStop(1, 'rgba(11, 13, 16, 0.0)');
+
+      if (!state.chart) {
+        state.chart = new Chart(ctx, {
+          type: 'line',
+          data: {
+            labels,
+            datasets: [{
+              label: 'Temp (°C)',
+              data: temps,
+              borderColor: '#D4D8E0',
+              borderWidth: 1.5,
+              tension: 0.25,
+              fill: true,
+              backgroundColor: grad,
+              pointBackgroundColor: pointBg,
+              pointBorderColor: pointBorder,
+              pointRadius: pointRadii,
+              pointBorderWidth: pointWidths,
+              pointHoverRadius: 7,
+            }],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: { duration: 220 },
+            onClick(_evt, els) {
+              if (els.length > 0) {
+                const b = state.blocks[els[0].index];
+                if (b) selectBlock(b.block_index, true);
+              }
+            },
+            plugins: {
+              legend: { display: false },
+              tooltip: {
+                backgroundColor: '#111419',
+                borderColor: '#2A313D',
+                borderWidth: 1,
+                cornerRadius: 4,
+                titleColor: '#ECEEF2',
+                bodyColor: '#7C8594',
+                titleFont: { family: 'ui-monospace, monospace', size: 11, weight: 'bold' },
+                bodyFont: { family: 'ui-monospace, monospace', size: 11 },
+                padding: 10,
+                callbacks: {
+                  title(items) {
+                    const b = state.blocks[items[0].dataIndex];
+                    return b ? 'BLK #' + b.block_index + '  //  ' + fmtTime(b.timestamp) : '';
+                  },
+                  label(item) {
+                    const b = state.blocks[item.dataIndex];
+                    if (!b) return '';
+                    const out = [
+                      'TEMP: ' + Number(b.temp_c).toFixed(2) + '°C   HUM: ' + Number(b.humidity).toFixed(1) + '%',
+                      'STATUS: ' + b.status,
+                      'HASH: ' + truncHash(b.current_hash, 16),
+                    ];
+                    const r = getBlockReasons(b.block_index);
+                    if (r.length) out.push('ALERT: ' + r.map(formatReasonBadge).join(', '));
+                    return out;
+                  },
+                },
+              },
+            },
+            scales: {
+              x: {
+                grid: { color: 'rgba(255,255,255,0.035)' },
+                ticks: { color: '#7C8594', font: { family: 'ui-monospace, monospace', size: 10 } },
+                border: { color: '#1F242D' },
+              },
+              y: {
+                min: minY,
+                max: maxY,
+                grid: { color: 'rgba(255,255,255,0.045)' },
+                ticks: {
+                  color: '#7C8594',
+                  font: { family: 'ui-monospace, monospace', size: 10 },
+                  callback: (v) => v + '°',
+                },
+                border: { color: '#1F242D' },
+              },
+            },
+          },
+          plugins: [safeBandPlugin],
+        });
+      } else {
+        const ds = state.chart.data.datasets[0];
+        state.chart.data.labels = labels;
+        ds.data = temps;
+        ds.backgroundColor = grad;
+        ds.pointBackgroundColor = pointBg;
+        ds.pointBorderColor = pointBorder;
+        ds.pointRadius = pointRadii;
+        ds.pointBorderWidth = pointWidths;
+        state.chart.options.scales.y.min = minY;
+        state.chart.options.scales.y.max = maxY;
+        state.chart.update();
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // Excursions Strip
+    // -----------------------------------------------------------------------
+    function renderExcursions() {
+      const container = document.getElementById('excursions-container');
+      const badge = document.getElementById('excursion-count-badge');
+      clearChildren(container);
+
+      const list = (state.summary && state.summary.excursions) ? state.summary.excursions : [];
+      badge.textContent = list.length + (list.length === 1 ? ' INTERVAL' : ' INTERVALS');
+      badge.className = 'font-mono text-[10px] tabular-nums ' + (list.length ? 'text-[#EF4444]' : 'text-[#10B981]');
+
+      if (list.length === 0) {
+        container.appendChild(
+          el('span', 'font-mono text-[11px] text-[#7C8594]', 'NOMINAL — zero excursions outside 2.0–8.0°C envelope')
+        );
+        return;
+      }
+
+      for (const ex of list) {
+        const isCold = ex.kind === 'COLD_BREACH';
+        const pill = el(
+          'button',
+          'inline-flex items-center gap-2 px-2.5 py-1 rounded bg-[#171C24] border font-mono text-[11px] tabular-nums transition cursor-pointer hover:border-[#ECEEF2]/40 ' +
+            (isCold ? 'border-[#38BDF8]/50 text-[#38BDF8]' : 'border-[#EF4444]/55 text-[#EF4444]')
+        );
+        pill.type = 'button';
+        pill.addEventListener('click', () => selectBlock(ex.start_block, true));
+        const spanLabel = ex.start_block === ex.end_block
+          ? '#' + ex.start_block
+          : '#' + ex.start_block + '→#' + ex.end_block;
+        pill.appendChild(el('span', 'font-bold text-[#ECEEF2]', spanLabel));
+        pill.appendChild(el('span', '', 'PEAK ' + Number(ex.peak_temp).toFixed(2) + '°C'));
+        pill.appendChild(el('span', 'text-[#7C8594]', fmtDuration(ex.duration_seconds)));
+        container.appendChild(pill);
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // High-Density Cryptographic Ledger Table
+    // -----------------------------------------------------------------------
+    function makeHLSBadge(letter, mode, title) {
+      // mode: 'unverified' | 'ok' | 'fail'
+      let cls = 'border-[#262C36] text-[#7C8594] bg-[#171C24]';
+      if (mode === 'ok') cls = 'border-[#10B981]/60 text-[#10B981] bg-[#10B981]/10';
+      if (mode === 'fail') cls = 'border-[#EF4444]/80 text-[#EF4444] bg-[#EF4444]/15 font-bold';
+      const s = el('span', 'inline-flex items-center justify-center w-5 h-5 rounded-[3px] border font-mono text-[10px] ' + cls, letter);
+      s.title = title;
+      return s;
+    }
+
+    function makeCopyRow(label, value) {
+      const row = el('div', 'flex flex-col sm:flex-row sm:items-center gap-2 px-2.5 py-1.5 rounded bg-[#0B0D10] border border-[#1F242D]');
+      row.appendChild(el('span', 'micro-label w-28 shrink-0', label));
+      row.appendChild(el('code', 'font-mono text-[11px] text-[#ECEEF2] break-all flex-1', value));
+      const btn = el('button', 'btn-ghost px-2 py-0.5 font-mono text-[10px] shrink-0 cursor-pointer', 'COPY');
+      btn.type = 'button';
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        copyText(value, label);
+      });
+      row.appendChild(btn);
+      return row;
+    }
+
+    function renderLedgerTable() {
+      const tbody = document.getElementById('ledger-tbody');
+      const meta = document.getElementById('table-meta');
+      clearChildren(tbody);
+
+      const latest50 = state.blocks.slice(-50);
+      const map = new Map();
+      for (const b of latest50) {
+        map.set(b.block_index, { kind: 'block', index: b.block_index, block: b });
+      }
+      if (state.verification && state.verification.missing_blocks.length > 0) {
+        const minIdx = latest50.length ? latest50[0].block_index : 0;
+        for (const m of state.verification.missing_blocks) {
+          if (m >= minIdx || latest50.length < 50) {
+            if (!map.has(m)) map.set(m, { kind: 'missing', index: m });
+          }
+        }
+      }
+
+      const ordered = Array.from(map.values()).sort((a, b) => b.index - a.index);
+      meta.textContent = ordered.length + ' SHOWN / ' + state.blocks.length + ' TOTAL';
+
+      if (ordered.length === 0) {
+        const tr = el('tr');
+        const td = el('td', 'py-6 px-3 text-center text-[#7C8594]', 'NO LEDGER ENTRIES');
+        td.setAttribute('colspan', '8');
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+
+      for (const item of ordered) {
+        if (item.kind === 'missing') {
+          const reasons = getBlockReasons(item.index);
+          const tr = el('tr', 'bg-[#EF4444]/10 border-l-2 border-l-[#EF4444]');
+          tr.id = 'ledger-row-' + item.index;
+          const td = el('td', 'py-2 px-3 text-[11px] font-bold text-[#EF4444]');
+          td.setAttribute('colspan', '8');
+          const rowFlex = el('div', 'flex flex-wrap items-center justify-between gap-2');
+          rowFlex.appendChild(el('span', '', 'MISSING BLOCK #' + item.index + ' — DELETED OR TRUNCATED FROM SQLITE'));
+          rowFlex.appendChild(el('span', 'text-[10px] tracking-[0.08em]', reasons.map(formatReasonBadge).join(' · ') || 'MISSING'));
+          td.appendChild(rowFlex);
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+          continue;
+        }
+
+        const b = item.block;
+        const reasons = getBlockReasons(b.block_index);
+        const tampered = isBlockTampered(b.block_index);
+        const expanded = state.expandedBlocks.has(b.block_index);
+        const selected = state.selectedBlockIndex === b.block_index;
+
+        const rowCls = [
+          'cursor-pointer transition-colors',
+          tampered ? 'bg-[#EF4444]/10 hover:bg-[#EF4444]/15 border-l-2 border-l-[#EF4444]' : 'hover:bg-[#171C24]',
+          selected && !tampered ? 'bg-[#171C24]' : '',
+          state.flashBlockIndex === b.block_index ? 'row-flash' : '',
+        ].join(' ');
+        const tr = el('tr', rowCls);
+        tr.id = 'ledger-row-' + b.block_index;
+        tr.addEventListener('click', () => {
+          state.selectedBlockIndex = b.block_index;
+          const input = document.getElementById('tamper-block-index');
+          if (input) input.value = String(b.block_index);
+          if (state.expandedBlocks.has(b.block_index)) state.expandedBlocks.delete(b.block_index);
+          else state.expandedBlocks.add(b.block_index);
+          state.lastRenderKey = '';
+          renderAll();
+        });
+
+        // Block #
+        const tdIdx = el('td', 'py-2 px-3 whitespace-nowrap font-bold tabular-nums text-[#ECEEF2]');
+        tdIdx.appendChild(el('span', 'text-[#7C8594] mr-1.5', expanded ? '▾' : '▸'));
+        tdIdx.appendChild(el('span', '', '#' + b.block_index));
+        tr.appendChild(tdIdx);
+
+        // Timestamp
+        tr.appendChild(el('td', 'py-2 px-3 whitespace-nowrap tabular-nums text-[11px] text-[#7C8594]', fmtTime(b.timestamp)));
+
+        // Batch / Device
+        const tdBatch = el('td', 'py-2 px-3 whitespace-nowrap text-[11px]');
+        tdBatch.appendChild(el('span', 'text-[#ECEEF2]', b.batch_id));
+        tdBatch.appendChild(el('span', 'text-[#7C8594] mx-1.5', '/'));
+        tdBatch.appendChild(el('span', 'text-[#7C8594]', b.device_id));
+        tr.appendChild(tdBatch);
+
+        // Temp
+        const tColor = b.status === 'SAFE' ? 'text-[#ECEEF2]' : (b.status === 'COLD_BREACH' ? 'text-[#38BDF8]' : 'text-[#EF4444]');
+        tr.appendChild(el('td', 'py-2 px-3 whitespace-nowrap font-bold tabular-nums ' + tColor, Number(b.temp_c).toFixed(2) + '°C'));
+
+        // Status
+        const tdSt = el('td', 'py-2 px-3 whitespace-nowrap');
+        const stCls = b.status === 'SAFE'
+          ? 'border-[#10B981]/50 text-[#10B981]'
+          : (b.status === 'COLD_BREACH' ? 'border-[#38BDF8]/50 text-[#38BDF8]' : 'border-[#EF4444]/60 text-[#EF4444]');
+        tdSt.appendChild(el('span', 'px-1.5 py-0.5 rounded-[3px] border text-[9px] font-bold tracking-[0.06em] ' + stCls, b.status));
+        tr.appendChild(tdSt);
+
+        // Hashes
+        tr.appendChild(el('td', 'py-2 px-3 whitespace-nowrap text-[11px] text-[#7C8594] tabular-nums', truncHash(b.prev_hash, 10)));
+        tr.appendChild(el('td', 'py-2 px-3 whitespace-nowrap text-[11px] text-[#ECEEF2] tabular-nums', truncHash(b.current_hash, 10)));
+
+        // [H] [L] [S]
+        const tdHls = el('td', 'py-2 px-3 whitespace-nowrap text-right');
+        const wrap = el('div', 'inline-flex items-center gap-1');
+        if (!state.verification) {
+          wrap.appendChild(makeHLSBadge('H', 'unverified', 'Hash: not verified'));
+          wrap.appendChild(makeHLSBadge('L', 'unverified', 'Link: not verified'));
+          wrap.appendChild(makeHLSBadge('S', 'unverified', 'Signature: not verified'));
+        } else {
+          wrap.appendChild(makeHLSBadge('H', reasons.includes('hash_mismatch') ? 'fail' : 'ok', reasons.includes('hash_mismatch') ? 'HASH MISMATCH' : 'Hash OK'));
+          wrap.appendChild(makeHLSBadge('L', reasons.includes('link_broken') ? 'fail' : 'ok', reasons.includes('link_broken') ? 'LINK BROKEN' : 'Link OK'));
+          wrap.appendChild(makeHLSBadge('S', reasons.includes('bad_signature') ? 'fail' : 'ok', reasons.includes('bad_signature') ? 'BAD SIGNATURE' : 'Signature OK'));
+        }
+        tdHls.appendChild(wrap);
+        tr.appendChild(tdHls);
+        tbody.appendChild(tr);
+
+        if (expanded) {
+          const dTr = el('tr', 'bg-[#141820]');
+          const dTd = el('td', 'px-4 py-3 border-b border-[#1F242D]');
+          dTd.setAttribute('colspan', '8');
+          const stack = el('div', 'space-y-1.5');
+          const info = el('div', 'flex flex-wrap items-center gap-4 text-[11px] text-[#7C8594] pb-1');
+          info.appendChild(el('span', '', 'ROUTE: ' + b.location));
+          info.appendChild(el('span', 'tabular-nums', 'HUMIDITY: ' + Number(b.humidity).toFixed(2) + '%'));
+          if (reasons.length > 0) {
+            info.appendChild(
+              el('span', 'px-2 py-0.5 rounded-[3px] border border-[#EF4444]/60 bg-[#EF4444]/10 text-[#EF4444] font-bold text-[10px]', 'FAILURES: ' + reasons.map(formatReasonBadge).join(', '))
+            );
+          }
+          stack.appendChild(info);
+          stack.appendChild(makeCopyRow('prev_hash', b.prev_hash));
+          stack.appendChild(makeCopyRow('current_hash', b.current_hash));
+          stack.appendChild(makeCopyRow('device_sig', b.device_sig));
+          dTd.appendChild(stack);
+          dTr.appendChild(dTd);
+          tbody.appendChild(dTr);
+        }
+      }
+      state.flashBlockIndex = null;
+    }
+
+    // -----------------------------------------------------------------------
+    // Event Wiring & Boot
+    // -----------------------------------------------------------------------
+    function bindEvents() {
+      document.getElementById('btn-verify').addEventListener('click', () => runVerify(false));
+      document.getElementById('btn-export').addEventListener('click', exportAudit);
+      document.getElementById('btn-reset').addEventListener('click', resetDemo);
+
+      document.getElementById('head-hash-chip').addEventListener('click', async () => {
+        const full = (state.summary && state.summary.head_hash) ? state.summary.head_hash : '0'.repeat(64);
+        const ok = await copyText(full, 'head hash');
+        if (ok) {
+          const icon = document.getElementById('head-copy-icon');
+          const lbl = document.getElementById('head-copied-label');
+          icon.classList.add('hidden');
+          lbl.classList.remove('hidden');
+          setTimeout(() => {
+            lbl.classList.add('hidden');
+            icon.classList.remove('hidden');
+          }, 1200);
+        }
+      });
+
+      document.getElementById('auto-verify-toggle').addEventListener('click', toggleAutoVerify);
+      document.getElementById('auto-stream-toggle').addEventListener('click', toggleAutoStream);
+
+      document.getElementById('btn-log-normal').addEventListener('click', () => logDemoReading('normal', false));
+      document.getElementById('btn-log-heat').addEventListener('click', () => logDemoReading('heat_breach', false));
+      document.getElementById('btn-log-cold').addEventListener('click', () => logDemoReading('cold_breach', false));
+      document.getElementById('btn-run-scenario').addEventListener('click', runScenario);
+
+      document.getElementById('btn-tamper-edit').addEventListener('click', () => runTamper('edit'));
+      document.getElementById('btn-tamper-rehash').addEventListener('click', () => runTamper('edit_rehash'));
+      document.getElementById('btn-tamper-delete').addEventListener('click', () => runTamper('delete_block'));
+      document.getElementById('btn-tamper-tail').addEventListener('click', () => runTamper('truncate_tail'));
+    }
+
+    async function boot() {
+      initSpotlight();
+      bindEvents();
+      initDigitalTwin();
+      await checkDemoMode();
+      await fetchLedger(true);
+      setInterval(() => fetchLedger(false), 2000);
+    }
+
+    boot();
+  </script>
+</body>
+</html>

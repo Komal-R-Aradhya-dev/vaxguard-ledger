@@ -1,0 +1,19 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Runtime ledger state (auto-seeded cleanly on startup)
+cold_chain.db
+cold_chain.db-wal
+cold_chain.db-shm
+anchor.json
+
+# Demo video build artifacts & large MP4
+_video_build/
+*.mp4
+*.webm

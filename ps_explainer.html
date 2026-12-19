@@ -1,0 +1,1305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
+  <title>VAXGUARD // Problem Statement Explainer</title>
+  <style>
+    :root {
+      --bg: #0B0D10;
+      --panel: #111419;
+      --elevated: #171C24;
+      --border: #1F242D;
+      --border-hi: #2E3746;
+      --ink: #ECEEF2;
+      --muted: #7C8594;
+      --emerald: #10B981;
+      --cyan: #06B6D4;
+      --amber: #F59E0B;
+      --crimson: #EF4444;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      background-color: var(--bg);
+      background-image: radial-gradient(circle, rgba(255, 255, 255, 0.055) 1.2px, transparent 1.2px);
+      background-size: 28px 28px;
+      color: var(--ink);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      font-variant-numeric: tabular-nums;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Subtle aerospace vignette & scanline */
+    .vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background: radial-gradient(ellipse 80% 75% at 50% 50%, transparent 45%, rgba(5, 6, 8, 0.72) 100%);
+      z-index: 40;
+    }
+
+    /* Top Mission Briefing HUD Bar */
+    .hud-top {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: 76px;
+      padding: 0 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(11, 13, 16, 0.94);
+      border-bottom: 1px solid var(--border);
+      z-index: 50;
+    }
+    .hud-brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+    }
+    .live-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--emerald);
+      animation: pulseDot 1.6s ease-in-out infinite;
+    }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(0.85); }
+    }
+    .beat-pills {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .beat-pill {
+      padding: 7px 16px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      color: var(--muted);
+      transition: all 0.35s ease;
+    }
+    .beat-pill.active {
+      border-color: var(--ink);
+      color: var(--ink);
+      background: var(--elevated);
+    }
+    .beat-pill.done {
+      border-color: rgba(16, 185, 129, 0.55);
+      color: var(--emerald);
+    }
+    .hud-progress {
+      position: fixed;
+      top: 75px; left: 0;
+      height: 2px;
+      background: var(--emerald);
+      width: 0%;
+      transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.4s ease;
+      z-index: 51;
+    }
+
+    /* Bottom Telemetry Strip */
+    .hud-bottom {
+      position: fixed;
+      bottom: 0; left: 0; right: 0;
+      height: 62px;
+      padding: 0 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(11, 13, 16, 0.94);
+      border-top: 1px solid var(--border);
+      z-index: 50;
+      font-size: 13px;
+      letter-spacing: 0.12em;
+      color: var(--muted);
+    }
+    .hud-bottom strong { color: var(--ink); }
+
+    /* Stage */
+    .stage {
+      position: fixed;
+      top: 76px;
+      bottom: 62px;
+      left: 0; right: 0;
+      padding: 44px 64px;
+    }
+
+    .scene {
+      position: absolute;
+      inset: 44px 64px;
+      opacity: 0;
+      transform: translateY(18px) scale(0.985);
+      pointer-events: none;
+      transition: opacity 0.5s cubic-bezier(0.22, 1, 0.36, 1), transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .scene.active {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      pointer-events: auto;
+    }
+
+    .scene-kicker {
+      font-size: 14px;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--emerald);
+      margin-bottom: 10px;
+      font-weight: 700;
+    }
+    .scene-title {
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      font-size: 56px;
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      line-height: 1.06;
+      color: var(--ink);
+    }
+    .scene-subtitle {
+      margin-top: 10px;
+      font-size: 19px;
+      color: var(--muted);
+      font-family: ui-sans-serif, system-ui, sans-serif;
+    }
+
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      position: relative;
+    }
+
+    /* Corner Reticles */
+    .reticle {
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      pointer-events: none;
+    }
+    .reticle-tl { top: -1px; left: -1px; border-top: 3px solid var(--crimson); border-left: 3px solid var(--crimson); }
+    .reticle-tr { top: -1px; right: -1px; border-top: 3px solid var(--crimson); border-right: 3px solid var(--crimson); }
+    .reticle-bl { bottom: -1px; left: -1px; border-bottom: 3px solid var(--crimson); border-left: 3px solid var(--crimson); }
+    .reticle-br { bottom: -1px; right: -1px; border-bottom: 3px solid var(--crimson); border-right: 3px solid var(--crimson); }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1.48fr 1fr;
+      gap: 32px;
+      flex: 1;
+      margin-top: 30px;
+      min-height: 0;
+    }
+
+    /* Thermometer Panel */
+    .thermo-panel {
+      padding: 36px 40px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .thermo-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .micro {
+      font-size: 13px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .status-tag {
+      padding: 6px 14px;
+      border-radius: 4px;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      border: 1px solid var(--emerald);
+      color: var(--emerald);
+      background: rgba(16, 185, 129, 0.12);
+      transition: all 0.35s ease;
+    }
+    .status-tag.crit {
+      border-color: var(--crimson);
+      color: var(--crimson);
+      background: rgba(239, 68, 68, 0.14);
+    }
+    .status-tag.warn {
+      border-color: var(--amber);
+      color: var(--amber);
+      background: rgba(245, 158, 11, 0.14);
+    }
+    .temp-big {
+      font-size: 86px;
+      font-weight: 800;
+      line-height: 1;
+      letter-spacing: -0.03em;
+      color: var(--emerald);
+      margin-top: 12px;
+      transition: color 0.35s ease;
+    }
+    .gauge-track {
+      position: relative;
+      height: 36px;
+      background: var(--elevated);
+      border: 1px solid var(--border-hi);
+      border-radius: 4px;
+      overflow: hidden;
+      margin-top: 22px;
+    }
+    .gauge-safe-band {
+      position: absolute;
+      top: 0; bottom: 0;
+      /* 0°C..16°C scale: 2°C=12.5%, 8°C=50% */
+      left: 12.5%;
+      width: 37.5%;
+      background: rgba(16, 185, 129, 0.18);
+      border-left: 2px solid var(--emerald);
+      border-right: 2px solid var(--emerald);
+    }
+    .gauge-fill {
+      position: absolute;
+      top: 6px; bottom: 6px; left: 0;
+      width: 28.1%;
+      background: linear-gradient(90deg, var(--cyan), var(--emerald));
+      border-radius: 2px;
+      transition: width 0.25s linear, background 0.35s ease;
+    }
+    .gauge-labels {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 10px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    /* Vial Rack */
+    .vials-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      padding: 20px 24px 18px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      margin-top: 20px;
+      position: relative;
+    }
+    .vial-svg {
+      width: 66px;
+      height: 112px;
+      transition: filter 0.3s ease;
+    }
+    .vial-liquid {
+      fill: var(--cyan);
+      transition: fill 0.5s ease;
+    }
+    .vial-hot .vial-liquid {
+      fill: var(--crimson);
+      animation: vialPulse 0.9s ease-in-out infinite alternate;
+    }
+    @keyframes vialPulse {
+      from { opacity: 0.72; }
+      to { opacity: 1; }
+    }
+
+    /* Fan animation */
+    @keyframes spinFan {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .fan-spin {
+      transform-origin: center;
+      transform-box: fill-box;
+      animation: spinFan 1.4s linear infinite;
+    }
+    .fan-stopped {
+      transform-origin: center;
+      transform-box: fill-box;
+      animation: none;
+    }
+    @keyframes warnFlash {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.25; }
+    }
+    .warn-flash {
+      animation: warnFlash 0.55s ease-in-out infinite;
+    }
+
+    /* Heat wave lines in Beat 2 */
+    @keyframes heatRise {
+      0% { transform: translateY(10px); opacity: 0; }
+      40% { opacity: 0.85; }
+      100% { transform: translateY(-28px); opacity: 0; }
+    }
+    .heat-wave {
+      animation: heatRise 1.6s ease-out infinite;
+    }
+    .heat-wave.d2 { animation-delay: 0.4s; }
+    .heat-wave.d3 { animation-delay: 0.8s; }
+
+    /* Callout Banner */
+    .callout-crit {
+      position: absolute;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%) translateY(20px);
+      opacity: 0;
+      padding: 16px 34px;
+      background: rgba(11, 13, 16, 0.95);
+      border: 2px solid var(--crimson);
+      border-radius: 4px;
+      font-size: 21px;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      color: var(--crimson);
+      white-space: nowrap;
+      transition: all 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85);
+      z-index: 15;
+    }
+    .callout-crit.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Beat 3: SQLite Cover-Up */
+    .sql-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 36px;
+      margin-top: 32px;
+      flex: 1;
+      align-items: center;
+      position: relative;
+    }
+    .sql-window {
+      padding: 0;
+      overflow: hidden;
+      transform: translateX(-30px);
+      opacity: 0;
+      transition: all 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .sql-window.show {
+      transform: translateX(0);
+      opacity: 1;
+    }
+    .sql-titlebar {
+      padding: 16px 24px;
+      background: var(--elevated);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 14px;
+    }
+    .sql-cmd {
+      padding: 18px 24px;
+      background: #080A0D;
+      border-bottom: 1px solid var(--border);
+      font-size: 17px;
+      color: #9CA3AF;
+    }
+    .sql-cmd .kw { color: var(--crimson); font-weight: 700; }
+    .sql-cmd .val { color: var(--ink); font-weight: 700; }
+    .sql-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    .sql-table th {
+      text-align: left;
+      padding: 16px 22px;
+      font-size: 12px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--muted);
+      border-bottom: 1px solid var(--border);
+    }
+    .sql-table td {
+      padding: 22px 22px;
+      font-size: 20px;
+      font-weight: 700;
+      border-bottom: 1px solid var(--border);
+    }
+    .sql-table tr.target-row {
+      background: rgba(239, 68, 68, 0.08);
+      transition: background-color 0.4s ease;
+    }
+    .sql-table tr.target-row.faked {
+      background: rgba(16, 185, 129, 0.08);
+    }
+    .editable-cell {
+      display: inline-flex;
+      align-items: center;
+      padding: 6px 14px;
+      border-radius: 4px;
+      border: 1px solid rgba(239, 68, 68, 0.55);
+      background: #0B0D10;
+      min-width: 138px;
+      font-size: 24px;
+      transition: border-color 0.35s ease, color 0.35s ease;
+    }
+    .editable-cell.faked {
+      border-color: var(--emerald);
+      color: var(--emerald);
+    }
+    .caret {
+      display: inline-block;
+      width: 3px;
+      height: 24px;
+      background: var(--crimson);
+      margin-left: 4px;
+      animation: caretBlink 0.65s step-end infinite;
+    }
+    @keyframes caretBlink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0; }
+    }
+
+    /* Animated red cursor SVG */
+    .red-cursor {
+      position: absolute;
+      width: 34px;
+      height: 34px;
+      left: 62%;
+      top: 72%;
+      opacity: 0;
+      z-index: 30;
+      pointer-events: none;
+      filter: drop-shadow(0 6px 16px rgba(239, 68, 68, 0.65));
+      transition: left 0.8s cubic-bezier(0.22, 1, 0.36, 1), top 0.8s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s ease, transform 0.14s ease;
+    }
+
+    /* Mock Standard Dashboard */
+    .mock-dash {
+      padding: 34px 36px;
+      border: 1px solid var(--border-hi);
+      transition: all 0.45s ease;
+    }
+    .mock-dash.blind-green {
+      border-color: var(--emerald);
+      background: linear-gradient(180deg, rgba(16, 185, 129, 0.14), rgba(17, 20, 25, 0.96));
+    }
+    .mock-check {
+      width: 78px;
+      height: 78px;
+      border-radius: 50%;
+      border: 3px solid var(--crimson);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 20px auto;
+      font-size: 38px;
+      font-weight: 800;
+      color: var(--crimson);
+      transition: all 0.45s ease;
+    }
+    .mock-dash.blind-green .mock-check {
+      border-color: var(--emerald);
+      color: var(--emerald);
+      background: rgba(16, 185, 129, 0.12);
+    }
+
+    .stamp-blind {
+      position: absolute;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%) scale(1.25) rotate(-1.5deg);
+      opacity: 0;
+      padding: 18px 38px;
+      background: rgba(11, 13, 16, 0.96);
+      border: 3px solid var(--crimson);
+      border-radius: 4px;
+      font-size: 26px;
+      font-weight: 900;
+      letter-spacing: 0.14em;
+      color: var(--crimson);
+      white-space: nowrap;
+      z-index: 35;
+      transition: all 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+      box-shadow: 0 26px 80px rgba(0, 0, 0, 0.9);
+    }
+    .stamp-blind.show {
+      opacity: 1;
+      transform: translateX(-50%) scale(1) rotate(-1deg);
+    }
+
+    /* Beat 4: Shatter + 3 Cryptographic Layers + Title Lock */
+    .shatter-ghost {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 5;
+    }
+    .shard {
+      position: absolute;
+      width: 240px;
+      height: 150px;
+      border: 1px solid rgba(16, 185, 129, 0.55);
+      background: rgba(16, 185, 129, 0.08);
+      opacity: 0;
+      transition: transform 0.95s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.85s ease;
+    }
+    .pillars-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 28px;
+      margin-top: 34px;
+      z-index: 10;
+    }
+    .pillar-card {
+      padding: 36px 32px;
+      background: var(--panel);
+      border: 1px solid var(--border-hi);
+      border-radius: 4px;
+      opacity: 0;
+      transform: translateY(36px) scale(0.95);
+      transition: all 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      min-height: 330px;
+    }
+    .pillar-card.locked {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      border-color: var(--emerald);
+      box-shadow: inset 0 2px 0 var(--emerald), 0 18px 40px -24px rgba(16, 185, 129, 0.45);
+    }
+    .pillar-num {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      color: var(--emerald);
+    }
+    .pillar-title {
+      font-family: ui-sans-serif, system-ui, sans-serif;
+      font-size: 27px;
+      font-weight: 800;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+    }
+    .pillar-desc {
+      font-family: ui-sans-serif, system-ui, sans-serif;
+      font-size: 18px;
+      line-height: 1.5;
+      color: #A1AAB8;
+    }
+    .pillar-badge {
+      margin-top: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      color: var(--emerald);
+    }
+
+    .final-title-lock {
+      margin-top: 32px;
+      padding: 26px 40px;
+      background: var(--elevated);
+      border: 1px solid var(--border-hi);
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      opacity: 0;
+      transform: translateY(20px);
+      transition: all 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+      z-index: 12;
+      position: relative;
+    }
+    .final-title-lock.show {
+      opacity: 1;
+      transform: translateY(0);
+      border-color: var(--ink);
+    }
+    .final-title-text {
+      font-size: 40px;
+      font-weight: 900;
+      letter-spacing: 0.12em;
+      color: #FFFFFF;
+    }
+    .final-cta-chip {
+      padding: 12px 24px;
+      background: #F4F4F5;
+      color: #0B0D10;
+      border-radius: 4px;
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+    }
+  </style>
+</head>
+<body>
+  <div class="vignette"></div>
+
+  <!-- Top Mission HUD Bar -->
+  <header class="hud-top">
+    <div class="hud-brand">
+      <span class="live-dot" id="top-dot"></span>
+      <span>VAXGUARD <span style="color:var(--muted);font-weight:400;">//</span> PROBLEM STATEMENT BRIEFING</span>
+    </div>
+    <div class="beat-pills">
+      <div class="beat-pill active" id="pill-1">01 // COLD CHAIN</div>
+      <div class="beat-pill" id="pill-2">02 // SPOILAGE</div>
+      <div class="beat-pill" id="pill-3">03 // COVER-UP</div>
+      <div class="beat-pill" id="pill-4">04 // VAXGUARD</div>
+    </div>
+  </header>
+  <div class="hud-progress" id="hud-progress"></div>
+
+  <main class="stage">
+
+    <!-- BEAT 1: THE COLD CHAIN -->
+    <section class="scene active" id="beat-1">
+      <div>
+        <div class="scene-kicker">01 / 04 — MISSION REQUIREMENT</div>
+        <h1 class="scene-title">The Vaccine Cold Chain</h1>
+        <p class="scene-subtitle">Every dose must stay locked between 2.0°C and 8.0°C from central storage to rural clinics.</p>
+      </div>
+
+      <div class="grid-2">
+        <!-- Route Map SVG -->
+        <div class="panel" style="padding:36px 40px; display:flex; flex-direction:column; justify-content:space-between;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span class="micro">TRANSIT CORRIDOR · NH-48</span>
+            <span class="status-tag">EN ROUTE · REEFER ON</span>
+          </div>
+
+          <svg viewBox="0 0 920 340" style="width:100%; height:340px; margin:16px 0;" id="b1-map">
+            <!-- Subtle radar grid lines -->
+            <line x1="0" y1="85" x2="920" y2="85" stroke="#1F242D" stroke-width="1" stroke-dasharray="4 6"/>
+            <line x1="0" y1="170" x2="920" y2="170" stroke="#1F242D" stroke-width="1" stroke-dasharray="4 6"/>
+            <line x1="0" y1="255" x2="920" y2="255" stroke="#1F242D" stroke-width="1" stroke-dasharray="4 6"/>
+
+            <!-- Route base path -->
+            <path id="b1-route" d="M 110 215 C 280 215, 340 120, 480 140 C 610 158, 690 120, 810 125"
+                  fill="none" stroke="#263040" stroke-width="6" stroke-linecap="round"/>
+            <!-- Animated glowing route progress -->
+            <path id="b1-route-glow" d="M 110 215 C 280 215, 340 120, 480 140 C 610 158, 690 120, 810 125"
+                  fill="none" stroke="#10B981" stroke-width="4" stroke-linecap="round" stroke-dasharray="8 8"/>
+
+            <!-- Origin: Bengaluru Hub -->
+            <circle cx="110" cy="215" r="24" fill="rgba(16,185,129,0.12)" stroke="#10B981" stroke-width="2"/>
+            <circle cx="110" cy="215" r="8" fill="#10B981"/>
+            <text x="110" y="268" text-anchor="middle" fill="#ECEEF2" font-size="16" font-weight="700" letter-spacing="1.8">BENGALURU HUB</text>
+            <text x="110" y="290" text-anchor="middle" fill="#7C8594" font-size="13">DEPOT · 06:00 UTC</text>
+
+            <!-- Destination: Tumakuru Clinic -->
+            <circle cx="810" cy="125" r="24" fill="rgba(6,182,212,0.12)" stroke="#06B6D4" stroke-width="2"/>
+            <circle cx="810" cy="125" r="8" fill="#06B6D4"/>
+            <text x="810" y="178" text-anchor="middle" fill="#ECEEF2" font-size="16" font-weight="700" letter-spacing="1.8">TUMAKURU CLINIC</text>
+            <text x="810" y="200" text-anchor="middle" fill="#7C8594" font-size="13">DIST 70 KM · COLD STORAGE</text>
+
+            <!-- Midpoint label -->
+            <text x="468" y="210" text-anchor="middle" fill="#7C8594" font-size="12" letter-spacing="1.6">NODE-MCU-01 · TELEMETRY ACTIVE</text>
+
+            <!-- Refrigerated Transport Truck Group -->
+            <g id="b1-truck" transform="translate(110, 215)">
+              <rect x="-42" y="-34" width="58" height="30" rx="3" fill="#111419" stroke="#10B981" stroke-width="2.5"/>
+              <rect x="16" y="-24" width="22" height="20" rx="2" fill="#171C24" stroke="#10B981" stroke-width="2"/>
+              <circle cx="-24" cy="-2" r="6" fill="#0B0D10" stroke="#ECEEF2" stroke-width="2"/>
+              <circle cx="24" cy="-2" r="6" fill="#0B0D10" stroke="#ECEEF2" stroke-width="2"/>
+              <!-- Spinning snowflake / cooling icon on cargo box -->
+              <g transform="translate(-13, -19)" class="fan-spin">
+                <line x1="-6" y1="0" x2="6" y2="0" stroke="#06B6D4" stroke-width="2"/>
+                <line x1="0" y1="-6" x2="0" y2="6" stroke="#06B6D4" stroke-width="2"/>
+              </g>
+              <!-- Glow ring beneath truck -->
+              <circle cx="0" cy="-14" r="46" fill="rgba(16,185,129,0.08)" stroke="rgba(16,185,129,0.28)" stroke-width="1"/>
+            </g>
+          </svg>
+
+          <div style="display:flex; justify-content:space-between; font-size:14px; color:var(--muted); border-top:1px solid var(--border); padding-top:18px;">
+            <span>BATCH: <strong style="color:var(--ink);">VAX-COV-2026-A</strong></span>
+            <span>CARGO: <strong style="color:var(--ink);">2,400 DOSES</strong></span>
+            <span>LINK: <strong style="color:var(--emerald);">LIVE</strong></span>
+          </div>
+        </div>
+
+        <!-- Live Thermometer Panel -->
+        <div class="panel thermo-panel">
+          <div>
+            <div class="thermo-header">
+              <span class="micro">CARGO TEMPERATURE</span>
+              <span class="status-tag">WHO SAFE · 2–8°C</span>
+            </div>
+            <div class="temp-big" id="b1-temp">4.5°C</div>
+            <div class="gauge-track">
+              <div class="gauge-safe-band"></div>
+              <div class="gauge-fill" id="b1-fill" style="width:28.1%;"></div>
+            </div>
+            <div class="gauge-labels">
+              <span>0°C</span>
+              <span style="color:var(--emerald); font-weight:700;">2.0°C — 8.0°C SAFE BAND</span>
+              <span>16°C</span>
+            </div>
+          </div>
+
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <span class="micro">VACCINE VIAL ARRAY (THERMAL CORE)</span>
+              <span style="font-size:12px; color:var(--cyan); font-weight:700;">STABLE</span>
+            </div>
+            <div class="vials-row" id="b1-vials"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BEAT 2: SILENT SPOILAGE -->
+    <section class="scene" id="beat-2">
+      <div>
+        <div class="scene-kicker" style="color:var(--crimson);">02 / 04 — THERMAL FAILURE</div>
+        <h1 class="scene-title">Silent Spoilage Mid-Route</h1>
+        <p class="scene-subtitle">A brief compressor fault drives cargo temperatures past 8°C — degrading potency invisibly.</p>
+      </div>
+
+      <div class="grid-2" style="position:relative;">
+        <!-- Route Map with Stopped Truck & Flashing Amber Compressor -->
+        <div class="panel" style="padding:36px 40px; display:flex; flex-direction:column; justify-content:space-between; border-color:rgba(239,68,68,0.45);">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span class="micro">TRANSIT CORRIDOR · KM 38 HALT</span>
+            <span class="status-tag warn warn-flash">COMPRESSOR FAULT</span>
+          </div>
+
+          <svg viewBox="0 0 920 340" style="width:100%; height:340px; margin:16px 0;">
+            <line x1="0" y1="85" x2="920" y2="85" stroke="#1F242D" stroke-width="1" stroke-dasharray="4 6"/>
+            <line x1="0" y1="170" x2="920" y2="170" stroke="#1F242D" stroke-width="1" stroke-dasharray="4 6"/>
+            <line x1="0" y1="255" x2="920" y2="255" stroke="#1F242D" stroke-width="1" stroke-dasharray="4 6"/>
+
+            <path d="M 110 215 C 280 215, 340 120, 480 140 C 610 158, 690 120, 810 125"
+                  fill="none" stroke="#263040" stroke-width="6" stroke-linecap="round"/>
+            <path d="M 110 215 C 280 215, 340 120, 480 140"
+                  fill="none" stroke="#F59E0B" stroke-width="4" stroke-linecap="round" stroke-dasharray="8 8"/>
+
+            <circle cx="110" cy="215" r="20" fill="rgba(16,185,129,0.1)" stroke="#10B981" stroke-width="2"/>
+            <text x="110" y="264" text-anchor="middle" fill="#7C8594" font-size="15" font-weight="700">BENGALURU HUB</text>
+
+            <circle cx="810" cy="125" r="20" fill="rgba(124,133,148,0.08)" stroke="#394252" stroke-width="2"/>
+            <text x="810" y="174" text-anchor="middle" fill="#7C8594" font-size="15" font-weight="700">TUMAKURU CLINIC</text>
+
+            <!-- Heat waves rising above halted truck -->
+            <path class="heat-wave" d="M 445 86 Q 438 70 448 54 T 445 24" fill="none" stroke="#EF4444" stroke-width="3"/>
+            <path class="heat-wave d2" d="M 472 86 Q 465 70 475 54 T 472 24" fill="none" stroke="#EF4444" stroke-width="3"/>
+            <path class="heat-wave d3" d="M 499 86 Q 492 70 502 54 T 499 24" fill="none" stroke="#F59E0B" stroke-width="3"/>
+
+            <!-- Stopped Truck at Midpoint -->
+            <g transform="translate(476, 138)">
+              <rect x="-56" y="-44" width="76" height="38" rx="3" fill="#171113" stroke="#EF4444" stroke-width="2.8"/>
+              <rect x="20" y="-32" width="28" height="26" rx="2" fill="#1F1517" stroke="#EF4444" stroke-width="2.5"/>
+              <circle cx="-32" cy="-2" r="8" fill="#0B0D10" stroke="#ECEEF2" stroke-width="2"/>
+              <circle cx="32" cy="-2" r="8" fill="#0B0D10" stroke="#ECEEF2" stroke-width="2"/>
+              <!-- Stopped cooling unit icon flashing amber -->
+              <g transform="translate(-18, -25)" class="fan-stopped warn-flash">
+                <line x1="-8" y1="0" x2="8" y2="0" stroke="#F59E0B" stroke-width="3"/>
+                <line x1="0" y1="-8" x2="0" y2="8" stroke="#F59E0B" stroke-width="3"/>
+                <line x1="-9" y1="-9" x2="9" y2="9" stroke="#EF4444" stroke-width="2.5"/>
+              </g>
+              <circle cx="0" cy="-18" r="64" fill="rgba(239,68,68,0.08)" stroke="#EF4444" stroke-width="1.5" stroke-dasharray="6 5"/>
+            </g>
+
+            <!-- Warning indicator box -->
+            <g transform="translate(300, 224)">
+              <rect x="0" y="0" width="352" height="62" rx="4" fill="#111419" stroke="#F59E0B" stroke-width="2"/>
+              <text x="176" y="28" text-anchor="middle" fill="#F59E0B" font-size="15" font-weight="800" letter-spacing="1.6">⚠ COOLING UNIT OFFLINE</text>
+              <text x="176" y="48" text-anchor="middle" fill="#ECEEF2" font-size="13" letter-spacing="1">AMBIENT: 36.2°C · NO ACTIVE CHILL</text>
+            </g>
+          </svg>
+
+          <div style="display:flex; justify-content:space-between; font-size:14px; color:var(--muted); border-top:1px solid var(--border); padding-top:18px;">
+            <span>VISUAL CHANGE: <strong style="color:var(--ink);">NONE (STILL CLEAR)</strong></span>
+            <span>POTENCY: <strong style="color:var(--crimson);">DEGRADING</strong></span>
+          </div>
+        </div>
+
+        <!-- Surging Thermometer + Crimson Vials -->
+        <div class="panel thermo-panel" style="border-color:rgba(239,68,68,0.5);">
+          <span class="reticle reticle-tl"></span>
+          <span class="reticle reticle-tr"></span>
+          <span class="reticle reticle-bl"></span>
+          <span class="reticle reticle-br"></span>
+          <div>
+            <div class="thermo-header">
+              <span class="micro">CARGO TEMPERATURE</span>
+              <span class="status-tag crit" id="b2-tag">HEAT BREACH</span>
+            </div>
+            <div class="temp-big" id="b2-temp" style="color:var(--emerald);">4.5°C</div>
+            <div class="gauge-track">
+              <div class="gauge-safe-band"></div>
+              <div class="gauge-fill" id="b2-fill" style="width:28.1%;"></div>
+            </div>
+            <div class="gauge-labels">
+              <span>0°C</span>
+              <span style="color:var(--emerald);">2.0°C — 8.0°C SAFE</span>
+              <span style="color:var(--crimson); font-weight:700;">16°C</span>
+            </div>
+          </div>
+
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <span class="micro">VACCINE VIAL ARRAY</span>
+              <span style="font-size:12px; color:var(--crimson); font-weight:700;" id="b2-vial-lbl">EXPOSED</span>
+            </div>
+            <div class="vials-row" id="b2-vials"></div>
+          </div>
+        </div>
+
+        <div class="callout-crit" id="b2-callout">
+          HEAT EXCURSION — SILENT POTENCY LOSS
+        </div>
+      </div>
+    </section>
+
+    <!-- BEAT 3: THE INSIDER COVER-UP -->
+    <section class="scene" id="beat-3">
+      <div>
+        <div class="scene-kicker" style="color:var(--amber);">03 / 04 — DATABASE VULNERABILITY</div>
+        <h1 class="scene-title">The Insider Cover-Up</h1>
+        <p class="scene-subtitle">Anyone with direct SQLite access can erase a thermal breach — and fool standard dashboards.</p>
+      </div>
+
+      <div class="sql-grid">
+        <!-- Stylized SQLite Window -->
+        <div class="panel sql-window" id="b3-sql">
+          <div class="sql-titlebar">
+            <span style="color:var(--ink); font-weight:700;">sqlite3 // cold_chain.db</span>
+            <span style="color:var(--crimson); font-size:12px; letter-spacing:0.12em; font-weight:700;">UNPROTECTED WRITE ACCESS</span>
+          </div>
+          <div class="sql-cmd" id="b3-cmd">
+            <span class="kw">UPDATE</span> readings <span class="kw">SET</span> temp_c = <span class="val" id="b3-cmd-val">'12.4'</span>, status = <span class="val" id="b3-cmd-st">'HEAT_BREACH'</span> <span class="kw">WHERE</span> id = 42;
+          </div>
+          <table class="sql-table">
+            <thead>
+              <tr>
+                <th>Block</th>
+                <th>Timestamp</th>
+                <th>Temp °C</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td style="color:var(--muted);">#041</td>
+                <td style="color:var(--muted);">06:41:00Z</td>
+                <td style="color:var(--ink);">5.2°C</td>
+                <td style="color:var(--emerald); font-size:16px;">SAFE</td>
+              </tr>
+              <tr class="target-row" id="b3-row">
+                <td style="color:var(--ink);">#042</td>
+                <td style="color:var(--ink);">06:42:00Z</td>
+                <td>
+                  <span class="editable-cell" id="b3-cell">
+                    <span id="b3-val">12.4°C</span><span class="caret" id="b3-caret"></span>
+                  </span>
+                </td>
+                <td>
+                  <span class="status-tag crit" id="b3-status" style="font-size:15px;">HEAT_BREACH</span>
+                </td>
+              </tr>
+              <tr>
+                <td style="color:var(--muted);">#043</td>
+                <td style="color:var(--muted);">06:43:00Z</td>
+                <td style="color:var(--ink);">5.8°C</td>
+                <td style="color:var(--emerald); font-size:16px;">SAFE</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Mock Standard IoT Dashboard -->
+        <div class="panel mock-dash" id="b3-dash">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span class="micro">STANDARD IoT DASHBOARD</span>
+            <span style="font-size:11px; color:var(--muted);">NO CRYPTO PROOF</span>
+          </div>
+          <div class="mock-check" id="b3-check">!</div>
+          <div style="text-align:center;">
+            <div style="font-size:28px; font-weight:800; letter-spacing:0.06em;" id="b3-dash-title">BREACH ALERT</div>
+            <div style="font-size:17px; color:var(--muted); margin-top:8px;" id="b3-dash-sub">Last Reading: 12.4°C · Action Required</div>
+          </div>
+          <div style="margin-top:28px; padding-top:18px; border-top:1px solid var(--border); display:flex; justify-content:space-between; font-size:14px;">
+            <span style="color:var(--muted);">AUDIT TRUST:</span>
+            <span id="b3-trust" style="color:var(--emerald); font-weight:700;">DB VALUE ONLY</span>
+          </div>
+        </div>
+
+        <!-- Animated Red Cursor -->
+        <svg class="red-cursor" id="b3-cursor" viewBox="0 0 28 28">
+          <path d="M 4 2 L 24 14 L 14 16 L 10 25 Z" fill="#EF4444" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round"/>
+        </svg>
+
+        <!-- Crimson Warning Stamp -->
+        <div class="stamp-blind" id="b3-stamp">
+          <span class="reticle reticle-tl"></span>
+          <span class="reticle reticle-tr"></span>
+          <span class="reticle reticle-bl"></span>
+          <span class="reticle reticle-br"></span>
+          STANDARD DASHBOARDS ARE BLIND TO DB TAMPERING
+        </div>
+      </div>
+    </section>
+
+    <!-- BEAT 4: ENTER VAXGUARD -->
+    <section class="scene" id="beat-4">
+      <div>
+        <div class="scene-kicker" style="color:var(--emerald);">04 / 04 — CRYPTOGRAPHIC SOLUTION</div>
+        <h1 class="scene-title">Enter VaxGuard</h1>
+        <p class="scene-subtitle">Three independent cryptographic layers make tampering mathematically impossible to hide.</p>
+      </div>
+
+      <!-- Shattering false-green shards -->
+      <div class="shatter-ghost" id="b4-shatter">
+        <div class="shard" id="sh-1" style="transform:translate(-180px,-60px);"></div>
+        <div class="shard" id="sh-2" style="transform:translate(160px,-90px);"></div>
+        <div class="shard" id="sh-3" style="transform:translate(-80px,80px);"></div>
+        <div class="shard" id="sh-4" style="transform:translate(200px,70px);"></div>
+      </div>
+
+      <!-- 3 Locking Defense Cards -->
+      <div class="pillars-grid">
+        <div class="pillar-card" id="card-1">
+          <div class="pillar-num">01 // SHA-256 HASH CHAIN</div>
+          <svg viewBox="0 0 120 44" style="width:120px; height:44px;">
+            <rect x="2" y="8" width="30" height="28" rx="3" fill="#171C24" stroke="#10B981" stroke-width="2"/>
+            <line x1="32" y1="22" x2="45" y2="22" stroke="#10B981" stroke-width="2"/>
+            <rect x="45" y="8" width="30" height="28" rx="3" fill="#171C24" stroke="#10B981" stroke-width="2"/>
+            <line x1="75" y1="22" x2="88" y2="22" stroke="#10B981" stroke-width="2"/>
+            <rect x="88" y="8" width="30" height="28" rx="3" fill="#171C24" stroke="#10B981" stroke-width="2"/>
+          </svg>
+          <div class="pillar-title">Tamper-Evident Chain</div>
+          <div class="pillar-desc">Every block hashes its telemetry, timestamp, status, signature, and predecessor hash. Catches edits &amp; reordering instantly.</div>
+          <div class="pillar-badge">✓ LAYER LOCKED</div>
+        </div>
+
+        <div class="pillar-card" id="card-2">
+          <div class="pillar-num">02 // HMAC DEVICE SIGNATURE</div>
+          <svg viewBox="0 0 48 48" style="width:46px; height:46px;">
+            <path d="M24 4 L40 11 V23 C40 34 33 41 24 44 C15 41 8 34 8 23 V11 Z" fill="#171C24" stroke="#10B981" stroke-width="2.5"/>
+            <path d="M16 24 L22 30 L33 18" fill="none" stroke="#10B981" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <div class="pillar-title">Device Authenticity</div>
+          <div class="pillar-desc">IoT nodes sign readings with secret keys never stored in SQLite — stopping smart attackers who recompute the entire hash chain.</div>
+          <div class="pillar-badge">✓ LAYER LOCKED</div>
+        </div>
+
+        <div class="pillar-card" id="card-3">
+          <div class="pillar-num">03 // EXTERNAL HEAD ANCHOR</div>
+          <svg viewBox="0 0 48 48" style="width:46px; height:46px;">
+            <circle cx="24" cy="11" r="5" fill="none" stroke="#10B981" stroke-width="2.5"/>
+            <line x1="24" y1="16" x2="24" y2="40" stroke="#10B981" stroke-width="2.5"/>
+            <path d="M11 29 C11 38 18 41 24 41 C30 41 37 38 37 29" fill="none" stroke="#10B981" stroke-width="2.5" stroke-linecap="round"/>
+            <line x1="17" y1="22" x2="31" y2="22" stroke="#10B981" stroke-width="2.5"/>
+          </svg>
+          <div class="pillar-title">Deletion Proof</div>
+          <div class="pillar-desc">An atomic external anchor tracks block count and head hash outside the database — exposing tail truncation immediately.</div>
+          <div class="pillar-badge">✓ LAYER LOCKED</div>
+        </div>
+      </div>
+
+      <!-- Title Lock Card -->
+      <div class="final-title-lock" id="b4-title-lock">
+        <div>
+          <div class="micro" style="color:var(--emerald); margin-bottom:4px;">TRANSITIONING TO LIVE TELEMETRY</div>
+          <div class="final-title-text">VAXGUARD <span style="color:var(--muted);font-weight:400;">//</span> LIVE DEMO</div>
+        </div>
+        <div class="final-cta-chip">HTTP://LOCALHOST:8000 →</div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="hud-bottom">
+    <span>ROUTE: <strong>BENGALURU HUB → TUMAKURU CLINIC</strong></span>
+    <span id="bottom-beat-desc">BEAT 01 // NOMINAL COLD-CHAIN TRANSPORT</span>
+    <span>ENVELOPE: <strong>2.0°C – 8.0°C WHO SAFE</strong></span>
+  </footer>
+
+  <script>
+    (function () {
+      'use strict';
+
+      let timers = [];
+      let rafIds = [];
+
+      function schedule(fn, ms) {
+        const id = setTimeout(fn, ms);
+        timers.push(id);
+        return id;
+      }
+
+      function clearAll() {
+        for (const id of timers) clearTimeout(id);
+        for (const id of rafIds) cancelAnimationFrame(id);
+        timers = [];
+        rafIds = [];
+      }
+
+      function buildVials(containerId, isHot) {
+        const wrap = document.getElementById(containerId);
+        while (wrap.firstChild) wrap.removeChild(wrap.firstChild);
+        const SVG_NS = 'http://www.w3.org/2000/svg';
+        for (let i = 0; i < 6; i++) {
+          const svg = document.createElementNS(SVG_NS, 'svg');
+          svg.setAttribute('viewBox', '0 0 60 110');
+          svg.setAttribute('class', 'vial-svg' + (isHot ? ' vial-hot' : ''));
+
+          const add = (tag, attrs) => {
+            const node = document.createElementNS(SVG_NS, tag);
+            for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+            svg.appendChild(node);
+            return node;
+          };
+
+          // Glass body
+          add('rect', { x: 12, y: 26, width: 36, height: 74, rx: 6, fill: 'rgba(236,238,242,0.08)', stroke: '#7C8594', 'stroke-width': 2 });
+          // Liquid core
+          add('rect', { x: 16, y: 48, width: 28, height: 48, rx: 3, class: 'vial-liquid' });
+          // Highlight streak
+          add('line', { x1: 20, y1: 34, x2: 20, y2: 90, stroke: 'rgba(255,255,255,0.28)', 'stroke-width': 2 });
+          // Neck & metal cap
+          add('rect', { x: 20, y: 16, width: 20, height: 10, fill: 'rgba(236,238,242,0.12)', stroke: '#7C8594', 'stroke-width': 1.5 });
+          add('rect', { x: 15, y: 8, width: 30, height: 10, rx: 2, fill: '#B8C1CE' });
+          wrap.appendChild(svg);
+        }
+      }
+
+      buildVials('b1-vials', false);
+      buildVials('b2-vials', false);
+
+      function setNav(n) {
+        for (let i = 1; i <= 4; i++) {
+          const pill = document.getElementById('pill-' + i);
+          const sc = document.getElementById('beat-' + i);
+          pill.classList.toggle('active', i === n);
+          pill.classList.toggle('done', i < n);
+          sc.classList.toggle('active', i === n);
+        }
+        const prog = document.getElementById('hud-progress');
+        const dot = document.getElementById('top-dot');
+        prog.style.width = (n * 25) + '%';
+        if (n === 2 || n === 3) {
+          prog.style.backgroundColor = '#EF4444';
+          dot.style.backgroundColor = '#EF4444';
+        } else {
+          prog.style.backgroundColor = '#10B981';
+          dot.style.backgroundColor = '#10B981';
+        }
+        const descs = {
+          1: 'BEAT 01 // NOMINAL COLD-CHAIN TRANSPORT',
+          2: 'BEAT 02 // SILENT THERMAL EXCURSION MID-ROUTE',
+          3: 'BEAT 03 // UNDETECTED SQLITE DATABASE TAMPERING',
+          4: 'BEAT 04 // VAXGUARD CRYPTOGRAPHIC DEFENSE ARCHITECTURE',
+        };
+        document.getElementById('bottom-beat-desc').textContent = descs[n] || '';
+      }
+
+      function animateBeat1() {
+        const route = document.getElementById('b1-route');
+        const truck = document.getElementById('b1-truck');
+        const tempEl = document.getElementById('b1-temp');
+        const fillEl = document.getElementById('b1-fill');
+        const totalLen = route.getTotalLength();
+        const start = performance.now();
+        const duration = 8500;
+
+        function tick(now) {
+          const p = Math.min(1, (now - start) / duration);
+          const pt = route.getPointAtLength(totalLen * (0.04 + 0.88 * p));
+          truck.setAttribute('transform', 'translate(' + pt.x.toFixed(1) + ',' + pt.y.toFixed(1) + ')');
+          const subtleTemp = 4.5 + Math.sin(p * Math.PI * 6) * 0.2;
+          tempEl.textContent = subtleTemp.toFixed(1) + '°C';
+          fillEl.style.width = ((subtleTemp / 16) * 100).toFixed(1) + '%';
+          if (p < 1) rafIds.push(requestAnimationFrame(tick));
+        }
+        rafIds.push(requestAnimationFrame(tick));
+      }
+
+      function animateBeat2() {
+        const tempEl = document.getElementById('b2-temp');
+        const fillEl = document.getElementById('b2-fill');
+        const vialsWrap = document.getElementById('b2-vials');
+        const callout = document.getElementById('b2-callout');
+        const vialLbl = document.getElementById('b2-vial-lbl');
+
+        callout.classList.remove('show');
+        buildVials('b2-vials', false);
+        tempEl.textContent = '4.5°C';
+        tempEl.style.color = '#10B981';
+        fillEl.style.width = '28.1%';
+        fillEl.style.background = 'linear-gradient(90deg, #06B6D4, #10B981)';
+        vialLbl.textContent = 'WARMING';
+
+        const start = performance.now() + 600;
+        const duration = 4200;
+
+        function tick(now) {
+          if (now < start) {
+            rafIds.push(requestAnimationFrame(tick));
+            return;
+          }
+          const p = Math.min(1, (now - start) / duration);
+          const eased = 1 - Math.pow(1 - p, 2.2);
+          const t = 4.5 + (12.4 - 4.5) * eased;
+          tempEl.textContent = t.toFixed(1) + '°C';
+          fillEl.style.width = ((t / 16) * 100).toFixed(1) + '%';
+
+          if (t > 8.0) {
+            tempEl.style.color = '#EF4444';
+            fillEl.style.background = 'linear-gradient(90deg, #F59E0B, #EF4444)';
+            vialLbl.textContent = 'HEAT BREACH';
+            vialsWrap.querySelectorAll('.vial-svg').forEach((v) => v.classList.add('vial-hot'));
+          }
+          if (p < 1) {
+            rafIds.push(requestAnimationFrame(tick));
+          } else {
+            callout.classList.add('show');
+          }
+        }
+        rafIds.push(requestAnimationFrame(tick));
+      }
+
+      function animateBeat3() {
+        const sqlWin = document.getElementById('b3-sql');
+        const row = document.getElementById('b3-row');
+        const cell = document.getElementById('b3-cell');
+        const val = document.getElementById('b3-val');
+        const status = document.getElementById('b3-status');
+        const cmdVal = document.getElementById('b3-cmd-val');
+        const cmdSt = document.getElementById('b3-cmd-st');
+        const dash = document.getElementById('b3-dash');
+        const check = document.getElementById('b3-check');
+        const dashTitle = document.getElementById('b3-dash-title');
+        const dashSub = document.getElementById('b3-dash-sub');
+        const cursor = document.getElementById('b3-cursor');
+        const stamp = document.getElementById('b3-stamp');
+
+        // Reset Beat 3
+        sqlWin.classList.remove('show');
+        row.classList.remove('faked');
+        cell.classList.remove('faked');
+        val.textContent = '12.4°C';
+        status.textContent = 'HEAT_BREACH';
+        status.className = 'status-tag crit';
+        cmdVal.textContent = "'12.4'";
+        cmdSt.textContent = "'HEAT_BREACH'";
+        dash.classList.remove('blind-green');
+        check.textContent = '!';
+        dashTitle.textContent = 'BREACH ALERT';
+        dashSub.textContent = 'Last Reading: 12.4°C · Action Required';
+        cursor.style.opacity = '0';
+        cursor.style.left = '66%';
+        cursor.style.top = '78%';
+        stamp.classList.remove('show');
+
+        schedule(() => sqlWin.classList.add('show'), 180);
+        schedule(() => {
+          cursor.style.opacity = '1';
+          cursor.style.left = '34%';
+          cursor.style.top = '58%';
+        }, 1250);
+        // Click pulse
+        schedule(() => { cursor.style.transform = 'scale(0.78)'; }, 2150);
+        schedule(() => { cursor.style.transform = 'scale(1)'; }, 2320);
+
+        // Backspace "12.4" -> type "4.5"
+        const frames = ['12.°C', '12°C', '1°C', '°C', '4°C', '4.°C', '4.5°C'];
+        frames.forEach((txt, idx) => {
+          schedule(() => { val.textContent = txt; }, 2550 + idx * 240);
+        });
+
+        // Flip status & mock dashboard falsely green
+        schedule(() => {
+          row.classList.add('faked');
+          cell.classList.add('faked');
+          status.textContent = 'SAFE';
+          status.className = 'status-tag';
+          cmdVal.textContent = "'4.5'";
+          cmdSt.textContent = "'SAFE'";
+
+          dash.classList.add('blind-green');
+          check.textContent = '✓';
+          dashTitle.textContent = 'ALL CLEAR';
+          dashSub.textContent = 'Last Reading: 4.5°C · 0 Breaches';
+        }, 4500);
+
+        // Slam warning stamp
+        schedule(() => { stamp.classList.add('show'); }, 5800);
+      }
+
+      function animateBeat4() {
+        const cards = ['card-1', 'card-2', 'card-3'].map((id) => document.getElementById(id));
+        const titleLock = document.getElementById('b4-title-lock');
+        const shards = [
+          { id: 'sh-1', dx: -480, dy: -260, rot: -28 },
+          { id: 'sh-2', dx: 460, dy: -240, rot: 24 },
+          { id: 'sh-3', dx: -420, dy: 280, rot: 20 },
+          { id: 'sh-4', dx: 480, dy: 260, rot: -32 },
+        ];
+
+        cards.forEach((c) => c.classList.remove('locked'));
+        titleLock.classList.remove('show');
+        shards.forEach((s) => {
+          const el = document.getElementById(s.id);
+          el.style.transition = 'none';
+          el.style.opacity = '0.9';
+          el.style.transform = 'translate(0px, 0px) rotate(0deg) scale(1)';
+        });
+
+        // Trigger shatter burst
+        schedule(() => {
+          shards.forEach((s) => {
+            const el = document.getElementById(s.id);
+            el.style.transition = 'transform 0.9s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.8s ease';
+            el.style.opacity = '0';
+            el.style.transform = 'translate(' + s.dx + 'px, ' + s.dy + 'px) rotate(' + s.rot + 'deg) scale(0.65)';
+          });
+        }, 120);
+
+        // Lock 3 cryptographic cards left-to-right
+        schedule(() => cards[0].classList.add('locked'), 700);
+        schedule(() => cards[1].classList.add('locked'), 2100);
+        schedule(() => cards[2].classList.add('locked'), 3500);
+        schedule(() => titleLock.classList.add('show'), 5100);
+      }
+
+      window.goToBeat = function (n) {
+        clearAll();
+        const beat = Math.max(1, Math.min(4, Number(n) || 1));
+        setNav(beat);
+        if (beat === 1) animateBeat1();
+        else if (beat === 2) animateBeat2();
+        else if (beat === 3) animateBeat3();
+        else if (beat === 4) animateBeat4();
+      };
+
+      // Boot on Beat 1
+      window.goToBeat(1);
+    })();
+  </script>
+</body>
+</html>
